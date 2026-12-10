@@ -1,0 +1,36 @@
+# Builds the PS Vita port's toolchain image and its console probe
+# (platforms/vita/tests/vita_probe.c). No game code: the game is built only
+# on a player's machine, from their own install.
+name: vita
+on:
+  push:
+    branches: [port/vita]
+  pull_request:
+    paths:
+      - 'platforms/vita/**'
+      - 'tools/build_vita.py'
+      - 'tools/vita_toolchain.py'
+      - '.github/workflows/vita.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain image
+        run: docker build -t xi-vita -f platforms/vita/toolchain/Dockerfile platforms/vita/toolchain
+      - name: Toolchain check
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src xi-vita \
+            python3 tools/build_vita.py toolchain-check
+      - name: Probe
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src xi-vita \
+            python3 tools/build_vita.py probe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xi-probe-vpk
+          path: build/vita/xi-probe.vpk
