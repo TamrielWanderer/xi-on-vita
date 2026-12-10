@@ -1037,13 +1037,23 @@ void gfxq_buf_upload(GfxBuf *b, const void *data, uint32_t size)
 GfxTex *gfxq_tex_create(int type, uint32_t d3dfmt, uint32_t w, uint32_t h,
 			uint32_t levels, int use)
 {
+	/* Temporary, for the Vita's bring-up (FFXI_D3D_STEPS=1). */
+	int steps = getenv("FFXI_D3D_STEPS") != NULL;
 	QTex *q = (QTex *)calloc(1, sizeof *q);
+	if (steps)
+		rt_log("[gfxq] tex_create: %p, %ux%u fmt %u\n", (void *)q, w,
+		       h, d3dfmt);
 	q->fmt = d3dfmt, q->w = w, q->h = h;
 	CreateRec *r = (CreateRec *)rec(OP_TEX_CREATE, sizeof *r);
+	if (steps)
+		rt_log("[gfxq] tex_create: recorded at %p, threaded %d\n",
+		       (void *)r, g_threaded);
 	memset(r, 0, sizeof *r);
 	r->h = q, r->type = type, r->use = use, r->fmt = d3dfmt, r->w = w,
 	r->h_ = h, r->levels = levels;
 	done();
+	if (steps)
+		rt_log("[gfxq] tex_create: done\n");
 	return (GfxTex *)q;
 }
 

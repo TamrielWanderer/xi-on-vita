@@ -3197,10 +3197,14 @@ static void IDirect3D8_CreateDevice(Guest *g)
 	gfx_init(user32_sdl_window(d->hwnd), vsync);
 	STEP("objects");
 	obj_addref(d->d3d);
+	STEP("device object");
 	d->guest = obj_new(O_DEVICE);
+	STEP("back buffer");
 	d->backbuffer = new_surface(d->pp[2], d->pp[0], d->pp[1],
 				    USAGE_RENDERTARGET, 0, 0);
+	STEP("back buffer made");
 	obj(d->backbuffer)->implicit = 1;
+	STEP("depth");
 	if (d->pp[8]) {
 		d->depth = new_surface(d->pp[9], d->pp[0], d->pp[1],
 				       USAGE_DEPTHSTENCIL, 0, 0);
