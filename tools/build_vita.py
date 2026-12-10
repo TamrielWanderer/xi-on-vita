@@ -25,8 +25,8 @@
         compile the host with graphics off and no game code, for CI
   python tools/build_vita.py setup --dir <ux0 root> [--game "<FINAL FANTASY XI folder>"]
         [--server <name or IP>] [--arg ...]
-        copy the game to <ux0 root>/data/xi-on-anything/ (only files that
-        changed) and write run.args. <ux0 root> is the memory card mounted
+        copy the game to <ux0 root>/data/xi-on-anything/SquareEnix (only
+        files that changed), the settings files, and write run.args. <ux0 root> is the memory card mounted
         over USB (VitaShell, SELECT) or a folder to send later.
   python tools/build_vita.py deploy --ip <console IP> [file.vpk]
         send a .vpk to ux0:/ over VitaShell's FTP server (SELECT, port 1337).
@@ -48,6 +48,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -539,11 +540,18 @@ def setup(a):
         game = Path(a.game)
         if not (game / 'FFXiMain.dll').exists():
             raise SystemExit(f'{game}: no FFXiMain.dll in it')
-        # (build_switch.py's copy: only files whose size or time differ)
+        # The layout the game expects: SquareEnix/FINAL FANTASY XI, with
+        # the viewer's folder beside it. build_switch.py's copy skips
+        # files whose size and time match.
         import build_switch
-        print('copying the game to', app / game.name, flush=True)
-        n, size = build_switch.copy_tree(game, app / game.name)
-        print(f'  {n} files copied ({size / 1e9:.2f} GB)')
+        viewer = game.parent / 'PlayOnlineViewer'
+        for folder in [game] + ([viewer] if viewer.is_dir() else []):
+            dest = app / 'SquareEnix' / folder.name
+            print('copying', folder, 'to', dest, flush=True)
+            n, size = build_switch.copy_tree(folder, dest)
+            print(f'  {n} files copied ({size / 1e9:.2f} GB)')
+    shutil.copyfile(ROOT / 'assets' / 'ffxi.reg', app / 'ffxi.reg')
+    shutil.copyfile(ROOT / 'platforms/vita/vita.reg', app / 'vita.reg')
     new = run_args(a)
     args = app / 'run.args'
     if new or not args.exists():

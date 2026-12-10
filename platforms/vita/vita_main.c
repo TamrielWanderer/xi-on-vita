@@ -115,7 +115,7 @@ static void log_start(void)
 int main(int argc, char **argv)
 {
 	static char *args[MAX_ARGS];
-	static char game[] = APP_DIR "/FINAL FANTASY XI";
+	static char game[] = APP_DIR "/SquareEnix/FINAL FANTASY XI";
 	static char reg[] = APP_DIR "/ffxi.reg";
 	static char vita_reg[] = APP_DIR "/vita.reg";
 	static char overlay[] = APP_DIR "/settings.reg";
