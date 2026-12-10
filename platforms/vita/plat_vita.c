@@ -22,6 +22,7 @@
 
 #define PAGE 0x1000u
 #define MB (1024u * 1024u)
+#define HEADROOM (8u * MB) /* main memory commit leaves free */
 #define MAX_PAGES (0x20000000u / PAGE + 256u) /* 512 MB and gwin's guard */
 
 static unsigned char *g_base;
@@ -82,7 +83,20 @@ static int commit_run(uint32_t lo, uint32_t hi)
 {
 	unsigned char *at = g_base + (size_t)lo * PAGE;
 	size_t size = (size_t)(hi - lo) * PAGE;
+	SceKernelFreeMemorySizeInfo info;
 
+	/*
+	 * Never let kubridge run out of memory part way through a commit.
+	 * After one that did, freeing the window hung the console, at exit
+	 * too. The headroom is also what the C heap and new thread stacks
+	 * can still take.
+	 */
+	memset(&info, 0, sizeof info);
+	info.size = sizeof info;
+	if (sceKernelGetFreeMemorySize(&info) < 0 ||
+	    info.size_user < 0 ||
+	    (size_t)info.size_user < size + HEADROOM)
+		return 0;
 	if (kuKernelMemCommit(at, size,
 			      KU_KERNEL_PROT_READ | KU_KERNEL_PROT_WRITE,
 			      NULL) < 0)
