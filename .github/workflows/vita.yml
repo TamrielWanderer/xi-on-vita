@@ -34,6 +34,10 @@ jobs:
         run: |
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src xi-vita \
             python3 tools/build_vita.py plat-test
+      - name: Window test
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src xi-vita \
+            python3 tools/build_vita.py window-test
       - name: Thread-local storage in the objects
         run: |
           docker run --rm -v "$PWD":/src xi-vita sh -c \
@@ -45,3 +49,4 @@ jobs:
           path: |
             build/vita/xi-probe.vpk
             build/vita/xi-plat-test.vpk
+            build/vita/xi-window-test.vpk

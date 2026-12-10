@@ -11,6 +11,9 @@
   python tools/build_vita.py plat-test
         the platform layer's self-test
         (platforms/vita/tests/vita_plat_test.c) as build/vita/xi-plat-test.vpk
+  python tools/build_vita.py window-test
+        kubridge's reserved memory, case by case
+        (platforms/vita/tests/vita_window_test.c) as xi-window-test.vpk
   python tools/build_vita.py gen [--no-translate]
         translate the game and compile the translation for the Vita, then
         print its code size. Needs a prepared game (tools/prepare.py).
@@ -56,6 +59,7 @@ TITLE = 'XI on Anything'
 TITLE_ID = os.environ.get('XI_VITA_TITLE_ID', 'XIOA00001')
 PROBE_ID = 'XIOA00002'
 PLAT_TEST_ID = 'XIOA00003'
+WINDOW_TEST_ID = 'XIOA00004'
 FTP_PORT = 1337
 # The Vita's own translation, apart from the other ports'.
 GEN_ALL, GEN_FFXI = 'generated/vita-all', 'generated/vita-ffxi'
@@ -348,6 +352,17 @@ def plat_test(_a):
                     PLAT_TEST_ID)
 
 
+def window_test(_a):
+    """kubridge's reserved memory, case by case: xi-window-test.vpk."""
+    tc.require()
+    OUT.mkdir(parents=True, exist_ok=True)
+    objs = compile_many(['platforms/vita/tests/vita_window_test.c'],
+                        'window-test')
+    libs = ['-lkubridge_stub'] + sce(SCE_LIBS) + ['-lm']
+    return link_vpk(objs, 'xi-window-test', libs, TITLE + ' window test',
+                    WINDOW_TEST_ID)
+
+
 def desktop_tools():
     """build.py, build_posix.py and thirdparty.py with VitaSDK's compilers.
 
@@ -530,6 +545,7 @@ def main():
     sub.add_parser('toolchain-check').set_defaults(fn=toolchain_check)
     sub.add_parser('probe').set_defaults(fn=probe)
     sub.add_parser('plat-test').set_defaults(fn=plat_test)
+    sub.add_parser('window-test').set_defaults(fn=window_test)
     for name, fn in (('gen', gen), ('host', host)):
         s = sub.add_parser(name)
         s.add_argument('--no-translate', action='store_true')
