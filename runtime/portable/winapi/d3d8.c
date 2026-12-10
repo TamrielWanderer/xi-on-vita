@@ -3144,6 +3144,12 @@ static void IDirect3D8_GetAdapterMonitor(Guest *g)
 	RET(0x00050001u, 2);
 }
 
+/* Temporary, for the Vita's bring-up: FFXI_D3D_STEPS=1 logs CreateDevice's steps. */
+#define STEP(s) \
+	do { \
+		if (getenv("FFXI_D3D_STEPS")) \
+			rt_log("[d3d8] CreateDevice: %s\n", s); \
+	} while (0)
 /* CreateDevice(Adapter, DeviceType, hFocusWindow, BehaviorFlags, pPresentationParameters, ppDevice) */
 static void IDirect3D8_CreateDevice(Guest *g)
 {
@@ -3181,12 +3187,15 @@ static void IDirect3D8_CreateDevice(Guest *g)
 		d->pp[2] = FMT_X8R8G8B8;
 	/* windowed devices ignore the presentation interval and wait for the display; so do we unless
      * a full-screen device asks for IMMEDIATE */
+	STEP("fullscreen");
 	user32_set_fullscreen(d->hwnd, !d->pp[7]);
 	/* FFXI_VSYNC=0: never wait for the display (the Android host sets it, to measure past the refresh rate) */
 	int vsync = d->pp[7] || d->pp[12] != 0x80000000u;
 	if (getenv("FFXI_VSYNC") && getenv("FFXI_VSYNC")[0] == '0')
 		vsync = 0;
+	STEP("gfx_init");
 	gfx_init(user32_sdl_window(d->hwnd), vsync);
+	STEP("objects");
 	obj_addref(d->d3d);
 	d->guest = obj_new(O_DEVICE);
 	d->backbuffer = new_surface(d->pp[2], d->pp[0], d->pp[1],
@@ -3197,10 +3206,13 @@ static void IDirect3D8_CreateDevice(Guest *g)
 				       USAGE_DEPTHSTENCIL, 0, 0);
 		obj(d->depth)->implicit = 1;
 	}
+	STEP("bind");
 	bind(&d->rt, d->backbuffer);
 	bind(&d->ds, d->depth);
 	targets_invalidate();
+	STEP("state");
 	state_defaults(&d->cur, d->pp[0], d->pp[1], d->pp[8] != 0);
+	STEP("fixes");
 	fixes_frame();
 	rt_log("[recomp] d3d8: device %ux%u format %u%s, depth %u, behavior %08x, window %08x\n",
 	       d->pp[0], d->pp[1], d->pp[2],

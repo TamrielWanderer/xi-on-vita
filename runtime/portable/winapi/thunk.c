@@ -162,7 +162,8 @@ const char *thunk_name(uint32_t addr)
 	return i < g_count ? g_thunks[i].name : NULL;
 }
 
-/* FFXI_RECOMP_TRACE=1: every shim call, with its call site, first four arguments and the result
+/* FFXI_RECOMP_TRACE=1: every shim call, with its call site, first four arguments and the result.
+ * =2: also a line before each call, which shows the call that never returns
  * (the portable counterpart of R2's boundary trace, runtime/win32/bridge.c). */
 static int g_trace = -1;
 
@@ -296,13 +297,16 @@ static int dispatch(Guest *g, uint32_t target, uint32_t idx)
 		if (g_trace < 0) {
 			const char *e = getenv("FFXI_RECOMP_TRACE");
 
-			g_trace = e && *e == '1';
+			g_trace = !e ? 0 : *e == '2' ? 2 : *e == '1';
 		}
 		if (g_trace) {
 			uint32_t site = rd32(g->esp), a0 = rd32(g->esp + 4),
 				 a1 = rd32(g->esp + 8), a2 = rd32(g->esp + 12),
 				 a3 = rd32(g->esp + 16);
 
+			if (g_trace == 2)
+				rt_log("[trace] %08x %s ...\n", site,
+				       g_thunks[idx].name);
 			s(g);
 			rt_log("[trace] %08x %-44s (%08x %08x %08x %08x) = %08x\n",
 			       site, g_thunks[idx].name, a0, a1, a2, a3,
