@@ -42,6 +42,9 @@ unsigned char *rt_guest_base;
  * FFXI_FLAT_GUEST: the same window on a 32-bit Linux host (plat_posix.c).
  */
 #define WINDOW 0x20000000ull
+#elif defined(FFXI_VITA)
+/* The PS Vita: 512 MB, more than its memory can back (plat_vita.c). */
+#define WINDOW 0x20000000ull
 #elif defined(FFXI_IOS) || defined(FFXI_GUEST_2GB)
 #define WINDOW 0x80000000ull
 #else

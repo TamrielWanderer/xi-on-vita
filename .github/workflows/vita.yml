@@ -30,7 +30,13 @@ jobs:
         run: |
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src xi-vita \
             python3 tools/build_vita.py probe
+      - name: Platform test
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src xi-vita \
+            python3 tools/build_vita.py plat-test
       - uses: actions/upload-artifact@v4
         with:
-          name: xi-probe-vpk
-          path: build/vita/xi-probe.vpk
+          name: xi-vita-vpks
+          path: |
+            build/vita/xi-probe.vpk
+            build/vita/xi-plat-test.vpk

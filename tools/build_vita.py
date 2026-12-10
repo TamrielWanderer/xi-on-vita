@@ -8,6 +8,9 @@
         build/vita/xi-probe.vpk: memory budgets, the guest window through
         kubridge, threads, files, the network, the shader compiler. No game
         code in it. XI_VITA_KUBRIDGE=0 builds it without kubridge.
+  python tools/build_vita.py plat-test
+        the platform layer's self-test
+        (platforms/vita/tests/vita_plat_test.c) as build/vita/xi-plat-test.vpk
   python tools/build_vita.py gen [--no-translate]
         translate the game and compile the translation for the Vita, then
         print its code size. Needs a prepared game (tools/prepare.py).
@@ -52,6 +55,7 @@ APP_DIR = 'data/xi-on-anything'
 TITLE = 'XI on Anything'
 TITLE_ID = os.environ.get('XI_VITA_TITLE_ID', 'XIOA00001')
 PROBE_ID = 'XIOA00002'
+PLAT_TEST_ID = 'XIOA00003'
 FTP_PORT = 1337
 # The Vita's own translation, apart from the other ports'.
 GEN_ALL, GEN_FFXI = 'generated/vita-all', 'generated/vita-ffxi'
@@ -83,6 +87,7 @@ HOST_SCE_LIBS = [
 # The port's own sources, by milestone (docs/platforms/vita-dev.md).
 PORT_SOURCES = [
     'platforms/vita/vita_main.c',
+    'platforms/vita/plat_vita.c',
     'platforms/vita/sdl_vita.c',
     'platforms/vita/tls_vita.c',
 ]
@@ -100,12 +105,14 @@ def flags():
         '-g',
         '-ffunction-sections',
         '-fno-strict-aliasing',
+        '-D__vita__',
         '-DRT_GUEST_WINDOW',
         '-DFFXI_VITA',
         '-I' + str(ROOT / 'runtime'),
         '-I' + str(ROOT / 'runtime/portable'),
         '-I' + str(ROOT / 'generated'),
         '-I' + str(ROOT / 'third_party/stb'),
+        '-I' + str(ROOT / 'platforms/vita'),
     ]
 
 
@@ -321,6 +328,24 @@ def probe(_a):
     return link_vpk(objs, 'xi-probe', libs, TITLE + ' probe', PROBE_ID)
 
 
+PLAT_TEST = [
+    'runtime/portable/plat_posix.c',
+    'runtime/portable/gwin.c',
+    'platforms/vita/plat_vita.c',
+    'platforms/vita/tests/vita_plat_test.c',
+]
+
+
+def plat_test(_a):
+    """The platform layer's self-test: build/vita/xi-plat-test.vpk."""
+    tc.require()
+    OUT.mkdir(parents=True, exist_ok=True)
+    objs = compile_many(PLAT_TEST, 'plat-test')
+    libs = ['-lkubridge_stub'] + sce(SCE_LIBS) + ['-lpthread', '-lm']
+    return link_vpk(objs, 'xi-plat-test', libs, TITLE + ' platform test',
+                    PLAT_TEST_ID)
+
+
 def desktop_tools():
     """build.py, build_posix.py and thirdparty.py with VitaSDK's compilers.
 
@@ -502,6 +527,7 @@ def main():
     sub = p.add_subparsers(dest='cmd', required=True)
     sub.add_parser('toolchain-check').set_defaults(fn=toolchain_check)
     sub.add_parser('probe').set_defaults(fn=probe)
+    sub.add_parser('plat-test').set_defaults(fn=plat_test)
     for name, fn in (('gen', gen), ('host', host)):
         s = sub.add_parser(name)
         s.add_argument('--no-translate', action='store_true')

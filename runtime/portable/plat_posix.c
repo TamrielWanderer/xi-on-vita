@@ -30,7 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#if !defined(__SWITCH__)
+#if !defined(__SWITCH__) && !defined(__vita__)
 #ifndef FFXI_WII
 #include <sys/mman.h>
 #endif
@@ -68,6 +68,11 @@
 #ifndef O_CLOEXEC
 #define O_CLOEXEC 0
 #endif
+#elif defined(__vita__)
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
+#include "plat_vita.h"
 #else
 #include <linux/futex.h>
 #include <sys/syscall.h>
@@ -273,6 +278,22 @@ void plat_decommit(void *p, size_t size)
 	else
 		memset(p, 0, size);
 }
+#elif defined(__vita__)
+/* The PS Vita: the window is reserved through kubridge (plat_vita.c). */
+void *plat_reserve(size_t size)
+{
+	return vita_reserve(size);
+}
+
+int plat_commit(void *p, size_t size)
+{
+	return vita_commit(p, size);
+}
+
+void plat_decommit(void *p, size_t size)
+{
+	vita_decommit(p, size);
+}
 #elif defined(FFXI_WII)
 /*
  * The Wii (libogc, newlib with its pthreads). Guest addresses are the MMU's
@@ -451,6 +472,8 @@ uint32_t plat_thread_id(void)
 		t_id = (uint32_t)id;
 	}
 	return t_id;
+#elif defined(__vita__)
+	return (uint32_t)sceKernelGetThreadId();
 #elif defined(FFXI_WII)
 	return (uint32_t)LWP_GetSelf() + 1u; /* never 0 */
 #else
@@ -1109,6 +1132,9 @@ static int plat_thread_start_posix(void (*fn)(void *), void *arg)
 	pthread_attr_setstacksize(&a, 1u << 20);
 #elif defined(FFXI_WII)
 	wii_stack_attr(s, &a);
+#elif defined(__vita__)
+	/* Stacks come out of the 365 MiB the guest shares. */
+	pthread_attr_setstacksize(&a, 1u << 20);
 #else
 	pthread_attr_setstacksize(
 		&a,
@@ -1193,10 +1219,16 @@ void plat_sleep_ms(uint32_t ms)
 			svcSleepThread(INT64_MAX);
 #elif defined(FFXI_WII)
 			sleep(1000);
+#elif defined(__vita__)
+			sceKernelDelayThread(1000u * 1000000u);
 #else
 			pause();
 #endif
 	}
+#if defined(__vita__)
+	sceKernelDelayThread(ms * 1000u);
+	return;
+#endif
 	struct timespec t = { (time_t)(ms / 1000),
 			      (long)(ms % 1000) * 1000000L };
 	while (nanosleep(&t, &t) != 0 && errno == EINTR) {
@@ -1295,6 +1327,8 @@ void plat_wait32(volatile uint32_t *addr, uint32_t expected)
 #elif defined(__SWITCH__)
 	svcWaitForAddress((void *)addr, ArbitrationType_WaitIfEqual,
 			  (int32_t)expected, -1);
+#elif defined(__vita__)
+	vita_wait32(addr, expected, ~0u);
 #elif defined(FFXI_WII)
 	wii_wait((uintptr_t)addr, expected, ~0u);
 #else
@@ -1318,6 +1352,8 @@ void plat_wait32_ms(volatile uint32_t *addr, uint32_t expected, uint32_t ms)
 #elif defined(__SWITCH__)
 	svcWaitForAddress((void *)addr, ArbitrationType_WaitIfEqual,
 			  (int32_t)expected, (int64_t)ms * 1000000);
+#elif defined(__vita__)
+	vita_wait32(addr, expected, ms);
 #elif defined(FFXI_WII)
 	wii_wait((uintptr_t)addr, expected, ms);
 #else
@@ -1337,6 +1373,8 @@ void plat_wake_all32(volatile uint32_t *addr)
 #elif defined(__SWITCH__)
 	svcSignalToAddress((void *)addr, SignalType_Signal, 0,
 			   -1); /* -1: every waiter */
+#elif defined(__vita__)
+	vita_wake_all32(addr);
 #elif defined(FFXI_WII)
 	wii_wake_all((uintptr_t)addr);
 #else
@@ -1375,6 +1413,8 @@ uint64_t rt_monotonic_ns(void)
 	 * through this thousands of times a frame (docs/switch.md).
 	 */
 	return armTicksToNs(armGetSystemTick());
+#elif defined(__vita__)
+	return sceKernelGetProcessTimeWide() * 1000u;
 #elif defined(FFXI_WII)
 	/* The time base to ns with no 64-bit division (ticks_ns.h). */
 	_Static_assert((unsigned long long)PPC_TIMER_CLOCK * XI_TICKS_NS_NUM ==
@@ -2725,7 +2765,7 @@ int32_t plat_utc_bias_minutes(void)
 	time_t now = time(NULL);
 	struct tm tm;
 	localtime_r(&now, &tm);
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) || defined(__vita__)
 	/*
 	 * newlib's struct tm has no tm_gmtoff. UTC time read back as local time
 	 * is now - offset.
@@ -2771,6 +2811,14 @@ void plat_memory(uint64_t *total, uint64_t *avail)
 	xi_mmu_stats(&s);
 	*total = (uint64_t)s.frames * XI_MMU_PAGE;
 	*avail = (uint64_t)(s.frames - s.frames_used) * XI_MMU_PAGE;
+#elif defined(__vita__)
+	SceKernelFreeMemorySizeInfo info;
+
+	memset(&info, 0, sizeof info);
+	info.size = sizeof info;
+	sceKernelGetFreeMemorySize(&info);
+	*total = 365ull << 20; /* the extended budget (ATTRIBUTE2=12) */
+	*avail = (uint64_t)info.size_user;
 #else
 	struct sysinfo si;
 	sysinfo(&si);
