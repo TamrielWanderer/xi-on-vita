@@ -26,6 +26,6 @@ RUN git clone https://github.com/vitasdk/vdpm /opt/vdpm \
  && /opt/vdpm/bootstrap-vitasdk.sh --install-dir ${VITASDK}
 # kubridge: the guest window. vitaShaRK: the console's shader compiler as a
 # library. vitaGL and sdl3: the fallback graphics path.
-RUN vdpm install kubridge vitaShaRK vitaGL sdl3 zlib \
+RUN VDPM_NONINTERACTIVE=1 vdpm install kubridge vitaShaRK vitaGL sdl3 zlib \
  && git config --system --add safe.directory '*'
 WORKDIR /src
