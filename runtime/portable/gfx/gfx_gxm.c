@@ -62,6 +62,16 @@
 		fflush(stderr);                        \
 	} while (0)
 
+/* The first n times it is reached: where a first run got to. */
+#define EARLY(n, ...)                     \
+	do {                              \
+		static int early_count;   \
+		if (early_count < (n)) {  \
+			early_count++;    \
+			LOG(__VA_ARGS__); \
+		}                         \
+	} while (0)
+
 /* --- what gfx.h declares for every back end (as gfx_null.c) --- */
 int gfx_profiling;
 int gfx_tracing;
@@ -1567,6 +1577,8 @@ static int scene_begin(void)
 		g_failures++;
 		return 0;
 	}
+	EARLY(6, "scene on %ux%u, depth %s\n", (unsigned int)c->w,
+	      (unsigned int)c->h, z ? "yes" : "no");
 	c->drawn_frame = g_frame + 1;
 	g_scene = 1;
 	g_scene_ds = z;
@@ -1824,6 +1836,7 @@ static void draw_encode(const GfxDraw *d)
 	const void *idx;
 	uint32_t n = index_count(d->prim, d->count), clip[4], tw, th;
 	int wide = d->indices ? d->index_size == 4 : 0;
+	int err;
 	float x, y, w, h, zmin, zmax;
 
 	if (!n || !scene_begin())
@@ -1912,6 +1925,8 @@ static void draw_encode(const GfxDraw *d)
 			p[i] = (uint16_t)(d->vertex_start + i);
 		idx = p;
 	}
+	EARLY(4, "draw: prim %u, %u indices, %d streams\n",
+	      (unsigned int)d->prim, (unsigned int)n, vp->nstreams);
 	sceGxmSetVertexProgram(g_ctx, vp->prog);
 	sceGxmSetFragmentProgram(g_ctx, fp);
 
@@ -1973,9 +1988,14 @@ static void draw_encode(const GfxDraw *d)
 						      d->u.stride[s]);
 	}
 
-	sceGxmDraw(g_ctx, prim,
-		   wide ? SCE_GXM_INDEX_FORMAT_U32 : SCE_GXM_INDEX_FORMAT_U16,
-		   idx, n);
+	err = sceGxmDraw(g_ctx, prim,
+			 wide ? SCE_GXM_INDEX_FORMAT_U32 :
+				SCE_GXM_INDEX_FORMAT_U16,
+			 idx, n);
+	if (err < 0) {
+		EARLY(8, "sceGxmDraw: 0x%x\n", (unsigned int)err);
+		g_failures++;
+	}
 }
 
 void gfx_draw(const GfxDraw *d)
@@ -2154,9 +2174,12 @@ void gfx_present(GfxTex *bb)
 		g_b.valid = 0;
 		g_prof.scenes++;
 	}
+	EARLY(3, "present %u, back buffer %ux%u\n", (unsigned int)g_frame,
+	      bb ? (unsigned int)bb->w : 0, bb ? (unsigned int)bb->h : 0);
 	data.addr = g_disp_mem[g_back];
 	sceGxmDisplayQueueAddEntry(g_disp_sync[g_front], g_disp_sync[g_back],
 				   &data);
+	EARLY(3, "presented\n");
 	g_front = g_back;
 	g_back ^= 1;
 	g_frame++;
