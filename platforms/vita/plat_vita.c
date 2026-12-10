@@ -3,10 +3,15 @@
  *
  * The guest window is one range reserved through kubridge
  * (kuKernelMemReserve). Commit backs pages with main memory and decommit
- * gives them back. kubridge hands out pages that still hold old data, and
- * the game expects zeroed ones, so commit clears them. gwin.c commits whole
- * ranges that may hold committed pages, so the pages committed are tracked
- * here and only the others are touched.
+ * gives them back.
+ *
+ * kubridge backs each commit with power-of-two blocks of memory and cannot
+ * give back part of a block. So the window is backed in units of 64 KB, each
+ * its own commit, and a unit is given back when its last page is
+ * decommitted. kubridge hands out memory that still holds old data, and the
+ * game expects zeroed pages, so pages are cleared when they are committed.
+ * gwin.c commits whole ranges that may hold committed pages, so the pages
+ * committed are tracked here.
  */
 #include <pthread.h>
 #include <sched.h>
@@ -21,14 +26,18 @@
 #include "plat_vita.h"
 
 #define PAGE 0x1000u
+#define UNIT 0x10000u
+#define UNIT_PAGES (UNIT / PAGE)
 #define MB (1024u * 1024u)
 #define HEADROOM (8u * MB) /* main memory commit leaves free */
-#define MAX_PAGES (0x20000000u / PAGE + 256u) /* 512 MB and gwin's guard */
+#define MAX_UNITS (0x20000000u / UNIT + 16u) /* 512 MB and gwin's guard */
+#define MAX_PAGES (MAX_UNITS * UNIT_PAGES)
 
 static unsigned char *g_base;
 static SceUID g_block = -1;
 static uint32_t g_pages;
 static uint8_t g_committed[MAX_PAGES / 8];
+static uint8_t g_unit_pages[MAX_UNITS]; /* committed pages in each unit */
 static pthread_mutex_t g_mem_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int is_committed(uint32_t p)
@@ -53,69 +62,6 @@ void *vita_reserve(size_t size)
 	return addr;
 }
 
-/*
- * Runs fn over each run of pages in [lo, hi) whose committed state is
- * `state`. Stops at the first failure and returns 0.
- */
-static int each_run(uint32_t lo, uint32_t hi, int state,
-		    int (*fn)(uint32_t lo, uint32_t hi))
-{
-	uint32_t p = lo;
-
-	while (p < hi) {
-		uint32_t end;
-
-		if (!!is_committed(p) != state) {
-			++p;
-			continue;
-		}
-		for (end = p + 1; end < hi && !!is_committed(end) == state;
-		     ++end) {
-		}
-		if (!fn(p, end))
-			return 0;
-		p = end;
-	}
-	return 1;
-}
-
-static int commit_run(uint32_t lo, uint32_t hi)
-{
-	unsigned char *at = g_base + (size_t)lo * PAGE;
-	size_t size = (size_t)(hi - lo) * PAGE;
-	SceKernelFreeMemorySizeInfo info;
-
-	/*
-	 * Never let kubridge run out of memory part way through a commit.
-	 * After one that did, freeing the window hung the console, at exit
-	 * too. The headroom is also what the C heap and new thread stacks
-	 * can still take.
-	 */
-	memset(&info, 0, sizeof info);
-	info.size = sizeof info;
-	if (sceKernelGetFreeMemorySize(&info) < 0 ||
-	    info.size_user < 0 ||
-	    (size_t)info.size_user < size + HEADROOM)
-		return 0;
-	if (kuKernelMemCommit(at, size,
-			      KU_KERNEL_PROT_READ | KU_KERNEL_PROT_WRITE,
-			      NULL) < 0)
-		return 0;
-	memset(at, 0, size);
-	for (uint32_t p = lo; p < hi; ++p)
-		g_committed[p >> 3] |= (uint8_t)(1u << (p & 7));
-	return 1;
-}
-
-static int decommit_run(uint32_t lo, uint32_t hi)
-{
-	kuKernelMemDecommit(g_base + (size_t)lo * PAGE,
-			    (size_t)(hi - lo) * PAGE);
-	for (uint32_t p = lo; p < hi; ++p)
-		g_committed[p >> 3] &= (uint8_t)~(1u << (p & 7));
-	return 1;
-}
-
 static int page_range(void *ptr, size_t size, uint32_t *lo, uint32_t *hi)
 {
 	size_t off = (size_t)((unsigned char *)ptr - g_base);
@@ -127,6 +73,64 @@ static int page_range(void *ptr, size_t size, uint32_t *lo, uint32_t *hi)
 	return *hi <= g_pages;
 }
 
+/*
+ * Whether main memory can back the units [lo, hi) of pages needs. kubridge
+ * must never run out part way through a commit, and the headroom is what
+ * the C heap and new thread stacks can still take.
+ */
+static int have_room(uint32_t lo, uint32_t hi)
+{
+	SceKernelFreeMemorySizeInfo info;
+	size_t need = 0;
+
+	for (uint32_t u = lo / UNIT_PAGES; u <= (hi - 1) / UNIT_PAGES; ++u)
+		if (!g_unit_pages[u])
+			need += UNIT;
+	if (!need)
+		return 1;
+	memset(&info, 0, sizeof info);
+	info.size = sizeof info;
+	return sceKernelGetFreeMemorySize(&info) >= 0 && info.size_user > 0 &&
+	       (size_t)info.size_user >= need + HEADROOM;
+}
+
+static int commit_locked(uint32_t lo, uint32_t hi)
+{
+	if (lo >= hi)
+		return 1;
+	if (!have_room(lo, hi))
+		return 0;
+	for (uint32_t p = lo; p < hi; ++p) {
+		uint32_t u = p / UNIT_PAGES;
+
+		if (is_committed(p))
+			continue;
+		if (!g_unit_pages[u] &&
+		    kuKernelMemCommit(g_base + (size_t)u * UNIT, UNIT,
+				      KU_KERNEL_PROT_READ |
+					      KU_KERNEL_PROT_WRITE,
+				      NULL) < 0)
+			return 0;
+		memset(g_base + (size_t)p * PAGE, 0, PAGE);
+		g_committed[p >> 3] |= (uint8_t)(1u << (p & 7));
+		g_unit_pages[u]++;
+	}
+	return 1;
+}
+
+static void decommit_locked(uint32_t lo, uint32_t hi)
+{
+	for (uint32_t p = lo; p < hi; ++p) {
+		uint32_t u = p / UNIT_PAGES;
+
+		if (!is_committed(p))
+			continue;
+		g_committed[p >> 3] &= (uint8_t)~(1u << (p & 7));
+		if (!--g_unit_pages[u])
+			kuKernelMemDecommit(g_base + (size_t)u * UNIT, UNIT);
+	}
+}
+
 int vita_commit(void *ptr, size_t size)
 {
 	uint32_t lo, hi;
@@ -135,7 +139,7 @@ int vita_commit(void *ptr, size_t size)
 	if (!page_range(ptr, size, &lo, &hi))
 		return 0;
 	pthread_mutex_lock(&g_mem_lock);
-	ok = each_run(lo, hi, 0, commit_run);
+	ok = commit_locked(lo, hi);
 	pthread_mutex_unlock(&g_mem_lock);
 	return ok;
 }
@@ -147,19 +151,16 @@ void vita_decommit(void *ptr, size_t size)
 	if (!page_range(ptr, size, &lo, &hi))
 		return;
 	pthread_mutex_lock(&g_mem_lock);
-	each_run(lo, hi, 1, decommit_run);
+	decommit_locked(lo, hi);
 	pthread_mutex_unlock(&g_mem_lock);
 }
 
-/*
- * Gives the window back. A process that ended with it reserved hung the
- * console, so this runs at exit().
- */
+/* Gives the window back. Runs at exit(). */
 void vita_release(void)
 {
 	pthread_mutex_lock(&g_mem_lock);
 	if (g_base) {
-		each_run(0, g_pages, 1, decommit_run);
+		decommit_locked(0, g_pages);
 		sceKernelFreeMemBlock(g_block);
 		g_base = NULL;
 		g_pages = 0;
