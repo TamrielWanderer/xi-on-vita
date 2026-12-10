@@ -4,9 +4,8 @@
  *
  * It checks and measures:
  * - free memory by budget (main, CDRAM, PHYCONT) and the largest block of each
- * - the guest window through kubridge: 512 MB reserved, commit gives zeroed
- *   writable pages, decommit + commit gives zeroed pages back, and how much
- *   can be committed at most
+ * - the guest window through kubridge: 512 MB reserved, commit gives
+ *   writable pages (zeroed or not), and how much can be committed at most
  * - threads, files on the memory card and the card's speed
  * - the network and the console's address
  * - the shader compiler (libshacccg.suprx) and where the game folder is
@@ -30,6 +29,7 @@
 
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
@@ -180,6 +180,7 @@ static void test_window(void)
 	unsigned char *top;
 	uint32_t done = 0;
 	uint64_t t0;
+	int zeroed;
 
 	check(id >= 0 && base, "guest window: 512 MB reserved");
 	if (id < 0 || !base) {
@@ -190,15 +191,18 @@ static void test_window(void)
 
 	check(kuKernelMemCommit(base, PAGE, rw, NULL) >= 0,
 	      "commit: one page at the bottom");
-	check(all_zero(base, PAGE), "a committed page is zeroed");
+	zeroed = all_zero(base, PAGE);
 	memset(base, 0xA5, PAGE);
 	check(kuKernelMemCommit(base + PAGE, PAGE, rw, NULL) >= 0 &&
 		      base[PAGE - 1] == 0xA5,
 	      "commit beside a page keeps its contents");
 	check(kuKernelMemDecommit(base, 2 * PAGE) >= 0, "decommit");
-	check(kuKernelMemCommit(base, PAGE, rw, NULL) >= 0 &&
-		      all_zero(base, PAGE),
-	      "decommit + commit gives zeroed pages");
+	check(kuKernelMemCommit(base, PAGE, rw, NULL) >= 0,
+	      "commit again after decommit");
+	zeroed = zeroed && all_zero(base, PAGE);
+	/* The game expects zeroed pages. Where commit leaves them, the port
+	 * clears them. */
+	say("INFO commit zeroes pages: %s\n", zeroed ? "yes" : "no");
 	kuKernelMemDecommit(base, PAGE);
 
 	top = base + WINDOW - PAGE;
@@ -263,6 +267,7 @@ static void test_files(void)
 	unsigned char *buf = (unsigned char *)malloc(size);
 	uint64_t t0, write_us = 0, read_us = 0;
 	int ok = 0;
+	SceUID fd;
 	FILE *f;
 
 	if (!buf) {
@@ -296,6 +301,26 @@ static void test_files(void)
 		say("INFO card: write %u KB/s, read %u KB/s\n",
 		    (unsigned)(8ull * 1024 * 1000000 / write_us),
 		    (unsigned)(8ull * 1024 * 1000000 / read_us));
+
+	/* The same read without the C library, 1 MB a call. */
+	fd = sceIoOpen(tmp, SCE_O_RDONLY, 0);
+	if (fd >= 0) {
+		uint32_t got = 0;
+
+		t0 = now_us();
+		while (got < size) {
+			int n = sceIoRead(fd, buf + got, MB);
+
+			if (n <= 0)
+				break;
+			got += (uint32_t)n;
+		}
+		read_us = now_us() - t0;
+		sceIoClose(fd);
+		if (got == size && read_us)
+			say("INFO card: direct read %u KB/s\n",
+			    (unsigned)(8ull * 1024 * 1000000 / read_us));
+	}
 	remove(tmp);
 	free(buf);
 
@@ -342,13 +367,23 @@ static void test_shader_compiler(void)
 static void test_cpu(void)
 {
 	const uint32_t size = 16 * MB;
-	unsigned char *a = (unsigned char *)malloc(size);
-	unsigned char *b = (unsigned char *)malloc(size);
+	SceUID ia = sceKernelAllocMemBlock(
+		"probe a", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, size, NULL);
+	SceUID ib = sceKernelAllocMemBlock(
+		"probe b", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, size, NULL);
+	void *pa = NULL, *pb = NULL;
+	unsigned char *a, *b;
 	volatile float sink;
 	float x = 1.0f;
 	uint32_t sum = 0;
 	uint64_t t0;
 
+	if (ia >= 0)
+		sceKernelGetMemBlockBase(ia, &pa);
+	if (ib >= 0)
+		sceKernelGetMemBlockBase(ib, &pb);
+	a = (unsigned char *)pa;
+	b = (unsigned char *)pb;
 	scePowerSetArmClockFrequency(444);
 	say("INFO clocks: ARM %d MHz, bus %d MHz, GPU %d MHz\n",
 	    scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
@@ -380,8 +415,10 @@ static void test_cpu(void)
 	(void)sink;
 	say("INFO float multiply-add: %u ns each\n",
 	    (unsigned)((now_us() - t0) / 10000));
-	free(a);
-	free(b);
+	if (ia >= 0)
+		sceKernelFreeMemBlock(ia);
+	if (ib >= 0)
+		sceKernelFreeMemBlock(ib);
 }
 
 int main(void)
