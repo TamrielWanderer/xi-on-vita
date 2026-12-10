@@ -65,7 +65,7 @@ static void say(const char *fmt, ...)
 	va_list ap;
 
 	va_start(ap, fmt);
-	vsnprintf(line, sizeof line, fmt, ap);
+	vsnprintf(line, sizeof(line), fmt, ap);
 	va_end(ap);
 	/*
 	 * Opened and closed for every line: a line is on the card before
@@ -87,8 +87,8 @@ static void screen(uint32_t colour)
 		return;
 	for (uint32_t i = 0; i < FB_W * FB_H; ++i)
 		g_fb[i] = colour;
-	memset(&fb, 0, sizeof fb);
-	fb.size = sizeof fb;
+	memset(&fb, 0, sizeof(fb));
+	fb.size = sizeof(fb);
 	fb.base = g_fb;
 	fb.pitch = FB_W;
 	fb.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8;
@@ -286,21 +286,21 @@ static void test_files(void)
 	if (!f)
 		return;
 	static unsigned char buf[256 * 1024];
-	for (size_t i = 0; i < sizeof buf; ++i)
+	for (size_t i = 0; i < sizeof(buf); ++i)
 		buf[i] = (unsigned char)(i * 7);
-	check(plat_file_write(f, buf, sizeof buf) == (int64_t)sizeof buf,
+	check(plat_file_write(f, buf, sizeof(buf)) == (int64_t)sizeof(buf),
 	      "plat_file_write 256 KB");
-	check(plat_file_size(f) == (int64_t)sizeof buf, "plat_file_size");
+	check(plat_file_size(f) == (int64_t)sizeof(buf), "plat_file_size");
 	plat_file_close(f);
 
 	size_t n = 0;
 	unsigned char *back = plat_read_file(file, &n);
-	check(back && n == sizeof buf && memcmp(back, buf, n) == 0,
+	check(back && n == sizeof(buf) && memcmp(back, buf, n) == 0,
 	      "plat_read_file reads it back");
 	free(back);
 
 	PlatStat st;
-	check(plat_stat(file, &st) && !st.is_dir && st.size == sizeof buf,
+	check(plat_stat(file, &st) && !st.is_dir && st.size == sizeof(buf),
 	      "plat_stat on the file");
 	check(plat_stat(dir, &st) && st.is_dir, "plat_stat on the directory");
 	say("file mtime %llu (ms since 1970)\n",
@@ -342,16 +342,16 @@ static void test_net(void)
 	if (!host[0])
 		return;
 	static char mem[1 * MB];
-	SceNetInitParam param = { mem, sizeof mem, 0 };
+	SceNetInitParam param = { mem, sizeof(mem), 0 };
 
 	sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
 	sceNetInit(&param);
 	struct addrinfo hints, *res = NULL;
-	memset(&hints, 0, sizeof hints);
+	memset(&hints, 0, sizeof(hints));
 	hints.ai_family = AF_INET;
 	hints.ai_socktype = SOCK_STREAM;
 	char ports[16];
-	snprintf(ports, sizeof ports, "%d", port);
+	snprintf(ports, sizeof(ports), "%d", port);
 	int ok = getaddrinfo(host, ports, &hints, &res) == 0 && res;
 	check(ok, "getaddrinfo resolves the server");
 	if (ok) {
@@ -408,13 +408,13 @@ int main(void)
 	    g_failed ? "FAILED" : "ALL PASSED");
 	screen(g_failed ? RED : GREEN);
 	for (;;) {
-		memset(&pad, 0, sizeof pad);
+		memset(&pad, 0, sizeof(pad));
 		sceCtrlPeekBufferPositive(0, &pad, 1);
 		if (pad.buttons & SCE_CTRL_CROSS)
 			break;
 		sceKernelDelayThread(50 * 1000);
 	}
 	say("exiting\n");
-	/* exit(), not sceKernelExitProcess: the window is released at exit */
+	/* exit() runs atexit handlers and flushes files */
 	exit(g_failed ? 1 : 0);
 }

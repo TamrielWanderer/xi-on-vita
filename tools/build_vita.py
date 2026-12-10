@@ -12,7 +12,7 @@
         the platform layer's self-test
         (platforms/vita/tests/vita_plat_test.c) as build/vita/xi-plat-test.vpk
   python tools/build_vita.py window-test
-        kubridge's reserved memory, case by case
+        the blocks the guest window is built from
         (platforms/vita/tests/vita_window_test.c) as xi-window-test.vpk
   python tools/build_vita.py gen [--no-translate]
         translate the game and compile the translation for the Vita, then
@@ -353,7 +353,7 @@ def plat_test(_a):
 
 
 def window_test(_a):
-    """kubridge's reserved memory, case by case: xi-window-test.vpk."""
+    """The guest window's memory blocks: xi-window-test.vpk."""
     tc.require()
     OUT.mkdir(parents=True, exist_ok=True)
     objs = compile_many(['platforms/vita/tests/vita_window_test.c'],

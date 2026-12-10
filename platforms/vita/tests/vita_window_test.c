@@ -1,11 +1,10 @@
 /*
- * Finds which use of kubridge's reserved memory makes freeing it hang the
- * console. tools/build_vita.py window-test builds it as a .vpk.
+ * Checks the memory the guest window is built from: ordinary 1 MB blocks
+ * placed at fixed addresses with kuKernelAllocMemBlock.
+ * tools/build_vita.py window-test builds it as a .vpk.
  *
- * It runs cases in order, the ones expected to work first. Each reserves a range, commits and
- * decommits part of it, and frees it. Every step is written to
- * ux0:data/xi-on-anything/window-test.log before it runs, so after a hang
- * the last line names the case and the step.
+ * Every step is written to ux0:data/xi-on-anything/window-test.log before
+ * it runs, so after a hang the last line names the step.
  *
  * The screen is blue while it runs and green at the end. Cross exits.
  */
@@ -46,7 +45,7 @@ static void say(const char *fmt, ...)
 	FILE *f;
 
 	va_start(ap, fmt);
-	vsnprintf(line, sizeof line, fmt, ap);
+	vsnprintf(line, sizeof(line), fmt, ap);
 	va_end(ap);
 	f = fopen(DIR_ROOT "/window-test.log", g_lines++ ? "a" : "w");
 	if (f) {
@@ -63,8 +62,8 @@ static void screen(uint32_t colour)
 		return;
 	for (uint32_t i = 0; i < FB_W * FB_H; ++i)
 		g_fb[i] = colour;
-	memset(&fb, 0, sizeof fb);
-	fb.size = sizeof fb;
+	memset(&fb, 0, sizeof(fb));
+	fb.size = sizeof(fb);
 	fb.base = g_fb;
 	fb.pitch = FB_W;
 	fb.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8;
@@ -85,92 +84,123 @@ static void screen_init(void)
 	screen(BLUE);
 }
 
-/*
- * One case: reserve `reserve` bytes, commit [off, off + len) in pieces of
- * `piece`, write to it, decommit it in pieces of `back`, free the range.
- */
-static void run(int n, uint32_t reserve, uint32_t off, uint32_t len,
-		uint32_t piece, uint32_t back)
+#define HAS_VBASE 0x1u /* SceKernelAllocMemBlockKernelOpt.attr */
+#define MAX_BLOCKS 2048u
+
+static SceUID g_ids[MAX_BLOCKS];
+
+static SceUID block_at(uintptr_t addr, uint32_t size)
 {
-	const uint32_t rw = KU_KERNEL_PROT_READ | KU_KERNEL_PROT_WRITE;
-	void *addr = NULL;
-	unsigned char *base;
+	SceKernelAllocMemBlockKernelOpt opt;
+
+	memset(&opt, 0, sizeof(opt));
+	opt.size = sizeof(opt);
+	opt.attr = HAS_VBASE;
+	opt.field_C = (SceUInt32)addr;
+	return kuKernelAllocMemBlock(
+		"window-test", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, size, &opt);
+}
+
+static unsigned int ms_since(uint64_t t0)
+{
+	return (unsigned int)((sceKernelGetProcessTimeWide() - t0) / 1000);
+}
+
+/* One block at addr: allocate, check where it landed, write, free. */
+static int one(uintptr_t addr)
+{
+	void *got = NULL;
 	SceUID id;
-	uint64_t t0;
-	int r = 0;
+	int r;
 
-	say("case %d: reserve %u KB, commit %u KB at %u KB by %u KB, "
-	    "decommit by %u KB\n",
-	    n, reserve / KB, len / KB, off / KB, piece / KB, back / KB);
-	id = kuKernelMemReserve(&addr, reserve,
-				SCE_KERNEL_MEMBLOCK_TYPE_USER_RW);
-	base = (unsigned char *)addr;
-	say("  reserved: 0x%08X at %p\n", (unsigned int)id, addr);
-	if (id < 0 || !base)
-		return;
-	if (len) {
-		say("  committing\n");
-		t0 = sceKernelGetProcessTimeWide();
-		for (uint32_t o = 0; o < len && r >= 0; o += piece)
-			r = kuKernelMemCommit(base + off + o, piece, rw, NULL);
-		say("  committed: 0x%08X in %u ms\n", (unsigned int)r,
-		    (unsigned int)((sceKernelGetProcessTimeWide() - t0) /
-				   1000));
-		if (r >= 0) {
-			memset(base + off, 0x5A, len);
-			say("  written\n");
-		}
-		r = 0;
-		t0 = sceKernelGetProcessTimeWide();
-		for (uint32_t o = 0; o < len; o += back) {
-			int d = kuKernelMemDecommit(base + off + o, back);
-
-			if (d < 0)
-				r = d;
-		}
-		say("  decommitted: 0x%08X in %u ms\n", (unsigned int)r,
-		    (unsigned int)((sceKernelGetProcessTimeWide() - t0) /
-				   1000));
+	say("  block at 0x%08X: allocating\n", (unsigned int)addr);
+	id = block_at(addr, MB);
+	say("  allocated: 0x%08X\n", (unsigned int)id);
+	if (id < 0)
+		return 0;
+	r = sceKernelGetMemBlockBase(id, &got);
+	say("  base: %p (0x%08X)\n", got, (unsigned int)r);
+	if (got == (void *)addr) {
+		say("  first byte: %u\n", *(unsigned char *)addr);
+		memset((void *)addr, 0x5A, MB);
+		say("  written\n");
 	}
 	say("  freeing\n");
 	r = sceKernelFreeMemBlock(id);
 	say("  freed: 0x%08X\n", (unsigned int)r);
+	return got == (void *)addr && r >= 0;
+}
+
+/* `count` blocks of `size` side by side from base: allocate, write, free. */
+static void many(uintptr_t base, uint32_t size, uint32_t count)
+{
+	SceKernelFreeMemorySizeInfo info;
+	uint32_t n = 0;
+	uint64_t t0;
+
+	say("  %u blocks of %u KB: allocating\n", count, size / KB);
+	t0 = sceKernelGetProcessTimeWide();
+	while (n < count) {
+		g_ids[n] = block_at(base + (uintptr_t)n * size, size);
+		if (g_ids[n] < 0)
+			break;
+		++n;
+	}
+	say("  allocated %u in %u ms", n, ms_since(t0));
+	if (n < count)
+		say(", then 0x%08X", (unsigned int)g_ids[n]);
+	memset(&info, 0, sizeof(info));
+	info.size = sizeof(info);
+	sceKernelGetFreeMemorySize(&info);
+	say(", %u MB left\n", (unsigned int)(info.size_user / MB));
+	t0 = sceKernelGetProcessTimeWide();
+	for (uint32_t i = 0; i < n; ++i)
+		memset((void *)(base + (uintptr_t)i * size), 0x5A, size);
+	say("  written in %u ms\n", ms_since(t0));
+	say("  freeing\n");
+	t0 = sceKernelGetProcessTimeWide();
+	for (uint32_t i = 0; i < n; ++i)
+		sceKernelFreeMemBlock(g_ids[i]);
+	say("  freed in %u ms\n", ms_since(t0));
 }
 
 int main(void)
 {
+	static const uintptr_t bases[] = { 0xA0000000u, 0x98000000u,
+					   0x90000000u };
+	uintptr_t base = 0;
 	SceCtrlData pad;
 
 	screen_init();
 	mkdir("ux0:data", 0777);
 	mkdir(DIR_ROOT, 0777);
-	say("XI on Anything: kubridge window test\n");
+	say("XI on Anything: window test 3, fixed-address blocks\n");
 
-	/*
-	 * Case 4 of the first list hung a console: 64 KB committed at the
-	 * start of a range, then freed. The probe's 4 KB and unaligned
-	 * commits did not. These cases find which sizes and alignments are
-	 * safe, the ones expected to be safe first.
-	 */
-	/* one 4 KB page */
-	run(1, 16 * MB, 0, 4 * KB, 4 * KB, 4 * KB);
-	/* 64 KB pieces that start 4 KB off a 64 KB boundary */
-	run(2, 16 * MB, 4 * KB, 64 * KB, 64 * KB, 64 * KB);
-	run(3, 16 * MB, 1 * MB + 4 * KB, 8 * MB, 64 * KB, 64 * KB);
-	run(4, 514 * MB, 1 * MB + 4 * KB, 256 * MB, 64 * KB, 64 * KB);
-	/* 1 MB and 4 MB pieces on 1 MB boundaries */
-	run(5, 16 * MB, 1 * MB, 1 * MB, 1 * MB, 1 * MB);
-	run(6, 16 * MB, 4 * MB, 4 * MB, 4 * MB, 4 * MB);
-	run(7, 16 * MB, 1 * MB, 8 * MB, 1 * MB, 1 * MB);
-	/* 4 KB pages on a 64 KB boundary, 16 in a row */
-	run(8, 16 * MB, 0, 64 * KB, 4 * KB, 4 * KB);
-	/* expected to hang: 128 KB on a 64 KB boundary */
-	run(9, 16 * MB, 0, 128 * KB, 128 * KB, 128 * KB);
+	for (size_t i = 0; i < sizeof(bases) / sizeof(bases[0]); ++i) {
+		say("case 1: both ends of a 513 MB window at 0x%08X\n",
+		    (unsigned int)bases[i]);
+		if (one(bases[i]) && one(bases[i] + 512u * MB)) {
+			base = bases[i];
+			break;
+		}
+	}
+	say("window base: 0x%08X\n", (unsigned int)base);
+	if (base) {
+		say("case 2: the same block twice\n");
+		one(base + 16u * MB);
+		one(base + 16u * MB);
+		say("case 3: 1 MB blocks\n");
+		many(base, MB, 300);
+		say("case 4: 256 KB blocks\n");
+		many(base, 256 * KB, 1024);
+		say("case 5: 64 KB blocks\n");
+		many(base, 64 * KB, 2048);
+	}
 
 	say("all cases done\n");
 	screen(GREEN);
 	for (;;) {
-		memset(&pad, 0, sizeof pad);
+		memset(&pad, 0, sizeof(pad));
 		sceCtrlPeekBufferPositive(0, &pad, 1);
 		if (pad.buttons & SCE_CTRL_CROSS)
 			break;

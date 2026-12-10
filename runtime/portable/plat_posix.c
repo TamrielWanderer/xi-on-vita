@@ -2819,8 +2819,8 @@ void plat_memory(uint64_t *total, uint64_t *avail)
 #elif defined(__vita__)
 	SceKernelFreeMemorySizeInfo info;
 
-	memset(&info, 0, sizeof info);
-	info.size = sizeof info;
+	memset(&info, 0, sizeof(info));
+	info.size = sizeof(info);
 	sceKernelGetFreeMemorySize(&info);
 	*total = 365ull << 20; /* the extended budget (ATTRIBUTE2=12) */
 	*avail = (uint64_t)info.size_user;

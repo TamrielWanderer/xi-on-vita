@@ -1,17 +1,18 @@
 /*
  * The PS Vita's parts of the platform layer. See plat_vita.h.
  *
- * The guest window is one range reserved through kubridge
- * (kuKernelMemReserve). Commit backs pages with main memory and decommit
- * gives them back.
+ * The guest window is a fixed range of addresses that nothing else uses.
+ * It is backed in units of 1 MB. Each unit is an ordinary memory block
+ * placed at its address with kuKernelAllocMemBlock, allocated when its
+ * first page is committed and freed when its last page is decommitted.
  *
- * kubridge backs each commit with power-of-two blocks of memory and cannot
- * give back part of a block. So the window is backed in units of 64 KB, each
- * its own commit, and a unit is given back when its last page is
- * decommitted. kubridge hands out memory that still holds old data, and the
- * game expects zeroed pages, so pages are cleared when they are committed.
- * gwin.c commits whole ranges that may hold committed pages, so the pages
- * committed are tracked here.
+ * kubridge can also reserve a range and commit pages inside it
+ * (kuKernelMemReserve). That is not used: on firmware 3.60, freeing such a
+ * range after any commit hangs the console.
+ *
+ * The game expects zeroed pages, and a unit can hold old data, so pages are
+ * cleared when they are committed. gwin.c commits whole ranges that may
+ * hold committed pages, so the pages committed are tracked here.
  */
 #include <pthread.h>
 #include <sched.h>
@@ -26,18 +27,25 @@
 #include "plat_vita.h"
 
 #define PAGE 0x1000u
-#define UNIT 0x10000u
-#define UNIT_PAGES (UNIT / PAGE)
 #define MB (1024u * 1024u)
+#define UNIT MB
+#define UNIT_PAGES (UNIT / PAGE)
 #define HEADROOM (8u * MB) /* main memory commit leaves free */
-#define MAX_UNITS (0x20000000u / UNIT + 16u) /* 512 MB and gwin's guard */
+#define MAX_UNITS (0x20000000u / UNIT + 1u) /* 512 MB and gwin's guard */
 #define MAX_PAGES (MAX_UNITS * UNIT_PAGES)
+#define HAS_VBASE 0x1u /* SceKernelAllocMemBlockKernelOpt.attr */
+
+/*
+ * Where the window may go. The system places its own blocks from
+ * 0x81000000 up and the console has 365 MB to place, so these stay free.
+ */
+static const uintptr_t g_bases[] = { 0xA0000000u, 0x98000000u };
 
 static unsigned char *g_base;
-static SceUID g_block = -1;
 static uint32_t g_pages;
 static uint8_t g_committed[MAX_PAGES / 8];
-static uint8_t g_unit_pages[MAX_UNITS]; /* committed pages in each unit */
+static uint16_t g_unit_pages[MAX_UNITS]; /* committed pages in each unit */
+static SceUID g_unit_block[MAX_UNITS];
 static pthread_mutex_t g_mem_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int is_committed(uint32_t p)
@@ -45,21 +53,46 @@ static int is_committed(uint32_t p)
 	return g_committed[p >> 3] & (1u << (p & 7));
 }
 
+static SceUID unit_alloc(uintptr_t addr)
+{
+	SceKernelAllocMemBlockKernelOpt opt;
+
+	memset(&opt, 0, sizeof(opt));
+	opt.size = sizeof(opt);
+	opt.attr = HAS_VBASE;
+	opt.field_C = (SceUInt32)addr;
+	return kuKernelAllocMemBlock(
+		"xi guest", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, UNIT, &opt);
+}
+
+/* Whether a window of `units` at `base` can be placed at both ends. */
+static int base_works(uintptr_t base, uint32_t units)
+{
+	SceUID lo = unit_alloc(base);
+	SceUID hi = unit_alloc(base + (uintptr_t)(units - 1) * UNIT);
+
+	if (lo >= 0)
+		sceKernelFreeMemBlock(lo);
+	if (hi >= 0)
+		sceKernelFreeMemBlock(hi);
+	return lo >= 0 && hi >= 0;
+}
+
 void *vita_reserve(size_t size)
 {
-	void *addr = NULL;
-	size_t whole = (size + MB - 1) & ~(size_t)(MB - 1);
+	size_t whole = (size + UNIT - 1) & ~(size_t)(UNIT - 1);
+	uint32_t units = (uint32_t)(whole / UNIT);
 
-	if (g_base || whole / PAGE > MAX_PAGES)
+	if (g_base || !units || units > MAX_UNITS)
 		return NULL;
-	g_block = kuKernelMemReserve(&addr, whole,
-				     SCE_KERNEL_MEMBLOCK_TYPE_USER_RW);
-	if (g_block < 0)
-		return NULL;
-	g_base = (unsigned char *)addr;
-	g_pages = (uint32_t)(whole / PAGE);
-	atexit(vita_release);
-	return addr;
+	for (size_t i = 0; i < sizeof(g_bases) / sizeof(g_bases[0]); ++i) {
+		if (!base_works(g_bases[i], units))
+			continue;
+		g_base = (unsigned char *)g_bases[i];
+		g_pages = units * UNIT_PAGES;
+		return g_base;
+	}
+	return NULL;
 }
 
 static int page_range(void *ptr, size_t size, uint32_t *lo, uint32_t *hi)
@@ -74,9 +107,8 @@ static int page_range(void *ptr, size_t size, uint32_t *lo, uint32_t *hi)
 }
 
 /*
- * Whether main memory can back the units [lo, hi) of pages needs. kubridge
- * must never run out part way through a commit, and the headroom is what
- * the C heap and new thread stacks can still take.
+ * Whether main memory can back the units the pages [lo, hi) need. The
+ * headroom is what the C heap and new thread stacks can still take.
  */
 static int have_room(uint32_t lo, uint32_t hi)
 {
@@ -88,8 +120,8 @@ static int have_room(uint32_t lo, uint32_t hi)
 			need += UNIT;
 	if (!need)
 		return 1;
-	memset(&info, 0, sizeof info);
-	info.size = sizeof info;
+	memset(&info, 0, sizeof(info));
+	info.size = sizeof(info);
 	return sceKernelGetFreeMemorySize(&info) >= 0 && info.size_user > 0 &&
 	       (size_t)info.size_user >= need + HEADROOM;
 }
@@ -105,12 +137,14 @@ static int commit_locked(uint32_t lo, uint32_t hi)
 
 		if (is_committed(p))
 			continue;
-		if (!g_unit_pages[u] &&
-		    kuKernelMemCommit(g_base + (size_t)u * UNIT, UNIT,
-				      KU_KERNEL_PROT_READ |
-					      KU_KERNEL_PROT_WRITE,
-				      NULL) < 0)
-			return 0;
+		if (!g_unit_pages[u]) {
+			SceUID id = unit_alloc((uintptr_t)g_base +
+					       (uintptr_t)u * UNIT);
+
+			if (id < 0)
+				return 0;
+			g_unit_block[u] = id;
+		}
 		memset(g_base + (size_t)p * PAGE, 0, PAGE);
 		g_committed[p >> 3] |= (uint8_t)(1u << (p & 7));
 		g_unit_pages[u]++;
@@ -127,7 +161,7 @@ static void decommit_locked(uint32_t lo, uint32_t hi)
 			continue;
 		g_committed[p >> 3] &= (uint8_t)~(1u << (p & 7));
 		if (!--g_unit_pages[u])
-			kuKernelMemDecommit(g_base + (size_t)u * UNIT, UNIT);
+			sceKernelFreeMemBlock(g_unit_block[u]);
 	}
 }
 
@@ -155,16 +189,14 @@ void vita_decommit(void *ptr, size_t size)
 	pthread_mutex_unlock(&g_mem_lock);
 }
 
-/* Gives the window back. Runs at exit(). */
+/* Frees every unit. The system also does this when the process ends. */
 void vita_release(void)
 {
 	pthread_mutex_lock(&g_mem_lock);
 	if (g_base) {
 		decommit_locked(0, g_pages);
-		sceKernelFreeMemBlock(g_block);
 		g_base = NULL;
 		g_pages = 0;
-		g_block = -1;
 	}
 	pthread_mutex_unlock(&g_mem_lock);
 }
@@ -212,8 +244,8 @@ void vita_wait32(volatile uint32_t *addr, uint32_t expected, uint32_t ms)
 				t.tv_nsec -= 1000000000L;
 				++t.tv_sec;
 			}
-			pthread_cond_timedwait(&g_wait_cond[b],
-					       &g_wait_lock[b], &t);
+			pthread_cond_timedwait(&g_wait_cond[b], &g_wait_lock[b],
+					       &t);
 		}
 	}
 	pthread_mutex_unlock(&g_wait_lock[b]);

@@ -70,7 +70,7 @@ static void say(const char *fmt, ...)
 	va_list ap;
 
 	va_start(ap, fmt);
-	vsnprintf(line, sizeof line, fmt, ap);
+	vsnprintf(line, sizeof(line), fmt, ap);
 	va_end(ap);
 	if (g_log) {
 		fputs(line, g_log);
@@ -95,8 +95,8 @@ static void screen(uint32_t colour)
 		return;
 	for (uint32_t i = 0; i < FB_W * FB_H; ++i)
 		g_fb[i] = colour;
-	memset(&fb, 0, sizeof fb);
-	fb.size = sizeof fb;
+	memset(&fb, 0, sizeof(fb));
+	fb.size = sizeof(fb);
 	fb.base = g_fb;
 	fb.pitch = FB_W;
 	fb.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8;
@@ -141,8 +141,8 @@ static void test_memory(void)
 {
 	SceKernelFreeMemorySizeInfo info;
 
-	memset(&info, 0, sizeof info);
-	info.size = sizeof info;
+	memset(&info, 0, sizeof(info));
+	info.size = sizeof(info);
 	check(sceKernelGetFreeMemorySize(&info) >= 0, "free memory read");
 	say("INFO free: main %d MB, cdram %d MB, phycont %d MB\n",
 	    info.size_user / (int)MB, info.size_cdram / (int)MB,
@@ -220,8 +220,8 @@ static void test_window(void)
 			base[done + o] = 1;
 		done += STEP;
 	}
-	say("INFO guest window: %u MB committed at most, in %u ms\n",
-	    done / MB, (unsigned)((now_us() - t0) / 1000));
+	say("INFO guest window: %u MB committed at most, in %u ms\n", done / MB,
+	    (unsigned)((now_us() - t0) / 1000));
 	check(done >= 256 * MB, "256 MB or more of the window committed");
 	if (done)
 		kuKernelMemDecommit(base, done);
@@ -340,13 +340,13 @@ static void test_net(void)
 	check(sceSysmoduleLoadModule(SCE_SYSMODULE_NET) >= 0,
 	      "network module loaded");
 	param.memory = mem;
-	param.size = sizeof mem;
+	param.size = sizeof(mem);
 	param.flags = 0;
 	r = sceNetInit(&param);
 	say("INFO sceNetInit: 0x%08X\n", (unsigned)r);
 	r = sceNetCtlInit();
 	say("INFO sceNetCtlInit: 0x%08X\n", (unsigned)r);
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof(info));
 	r = sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_IP_ADDRESS, &info);
 	check(r >= 0 && info.ip_address[0], "the console has an address");
 	if (r >= 0)
@@ -448,7 +448,7 @@ int main(void)
 		fclose(g_log);
 	screen(g_failed ? RED : GREEN);
 	for (;;) {
-		memset(&pad, 0, sizeof pad);
+		memset(&pad, 0, sizeof(pad));
 		sceCtrlPeekBufferPositive(0, &pad, 1);
 		if (pad.buttons & SCE_CTRL_CROSS)
 			break;

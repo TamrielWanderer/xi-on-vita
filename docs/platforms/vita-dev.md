@@ -17,8 +17,8 @@ probe. The game does not build for the Vita yet.
 
 - HENkaku or Ensō, with VitaShell.
 - [kubridge](https://github.com/bythos14/kubridge) (`kubridge.skprx` under
-  `*KERNEL` in `ur0:tai/config.txt`): the guest window is reserved and
-  committed through it.
+  `*KERNEL` in `ur0:tai/config.txt`): the guest window's memory is placed at
+  fixed addresses through it.
 - `libshacccg.suprx` in `ur0:data`: the console's own shader compiler.
 - Your `FINAL FANTASY XI` folder in `ux0:data/xi-on-anything/`.
 

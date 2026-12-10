@@ -1,6 +1,6 @@
 /*
  * The PS Vita's parts of the platform layer (plat_posix.c's __vita__
- * branches): the guest window on kubridge, and waiting on an address.
+ * branches): the guest window, and waiting on an address.
  */
 #pragma once
 
