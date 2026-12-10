@@ -17,7 +17,7 @@
   python tools/build_vita.py gen [--no-translate]
         translate the game and compile the translation for the Vita, then
         print its code size. Needs a prepared game (tools/prepare.py).
-  python tools/build_vita.py host [--no-translate]
+  python tools/build_vita.py host [--no-translate] [--copy <folder>]
         the game as build/vita/xi-on-anything.vpk. Needs the port's sources
         (docs/platforms/vita-dev.md lists them); says which are missing.
         XI_VITA_GFX=null links gfx_null.c, to bring the rest up first.
@@ -517,6 +517,10 @@ def host(a):
     vpk = link_vpk(objs, 'xi-on-anything', libs, TITLE, TITLE_ID)
     import buildinfo
     buildinfo.stamp(str(OUT / 'runtime.json'))
+    if a.copy:
+        dest = Path(a.copy) / vpk.name
+        shutil.copyfile(vpk, dest)
+        print('copied to', dest)
     return vpk
 
 
@@ -600,6 +604,8 @@ def main():
     for name, fn in (('gen', gen), ('host', host)):
         s = sub.add_parser(name)
         s.add_argument('--no-translate', action='store_true')
+        if name == 'host':
+            s.add_argument('--copy', help='a folder to copy the .vpk to')
         s.set_defaults(fn=fn)
     s = sub.add_parser('host-check')
     s.add_argument('--build')
