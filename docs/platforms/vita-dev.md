@@ -85,7 +85,21 @@ python3 tools/build_vita.py gen               # compiles it, prints its size
 
 ## Verified
 
-- The CI job builds the toolchain image and `xi-probe.vpk` (VitaSDK
-  2026.08, GCC 15.2.0).
-- Not run on a console yet. `gen`, `host`, `setup`, `deploy` and `logs`
-  have not been run.
+On a PCH-1006, firmware 3.60 with HENkaku:
+
+- `xi-probe.vpk`: 15 of 15 checks. 325 MB of main memory free, 110 MB of
+  CDRAM, the shader compiler loads, 444 MHz.
+- `xi-plat-test.vpk`: 32 of 32 checks. The guest commits 304 MB at most.
+- `xi-window-test.vpk`: fixed-address blocks of 1 MB, 256 KB and 64 KB
+  allocate and free across `0xA0000000` to `0xC0000000`.
+
+Found on the way:
+
+- kubridge's `kuKernelMemReserve`, `kuKernelMemCommit` and
+  `kuKernelMemDecommit` must not be used. Freeing a reserved range after
+  any commit hangs the console, and so does process exit.
+- VitaSDK's libgcc gives every thread the same copy of a `_Thread_local`
+  variable. `emutls_vita.c` replaces it.
+- `sceIoRead` reads the card at about 9 MB/s, `fread` at 2.9 MB/s.
+
+`gen`, `host`, `setup`, `deploy` and `logs` have not been run.
