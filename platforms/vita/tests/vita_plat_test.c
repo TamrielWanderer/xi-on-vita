@@ -56,8 +56,7 @@
 unsigned int _newlib_heap_size_user = 32 * MB;
 unsigned int sceUserMainThreadStackSize = 1 * MB;
 
-static FILE *g_log;
-static int g_failed, g_passed;
+static int g_failed, g_passed, g_lines;
 static uint32_t *g_fb;
 
 static void say(const char *fmt, ...)
@@ -68,9 +67,15 @@ static void say(const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(line, sizeof line, fmt, ap);
 	va_end(ap);
-	if (g_log) {
-		fputs(line, g_log);
-		fflush(g_log);
+	/*
+	 * Opened and closed for every line: a line is on the card before
+	 * the next step runs, so a hang shows where it happened.
+	 */
+	FILE *f = fopen(DIR_ROOT "/plat-test.log", g_lines++ ? "a" : "w");
+
+	if (f) {
+		fputs(line, f);
+		fclose(f);
 	}
 }
 
@@ -208,12 +213,16 @@ static void test_memory(void)
 	    (unsigned long long)(s.committed / MB),
 	    (unsigned long long)(s.committed_peak / MB), (unsigned int)s.top);
 	for (unsigned int i = 0; i < n; ++i) {
+		say("decommit %u of %u at 0x%08x\n", i + 1, n,
+		    (unsigned int)got[i]);
 		gwin_decommit(got[i], STEP);
 		gwin_release(got[i]);
 	}
+	say("decommitted\n");
 	plat_memory(&total, &avail);
 	say("after release: available %llu MB\n",
 	    (unsigned long long)(avail / MB));
+	say("releasing the window\n");
 	vita_release();
 	plat_memory(&total, &avail);
 	say("window released: available %llu MB\n",
@@ -387,7 +396,6 @@ int main(void)
 	screen_init();
 	mkdir("ux0:data", 0777);
 	mkdir(DIR_ROOT, 0777);
-	g_log = fopen(DIR_ROOT "/plat-test.log", "w");
 	say("XI on Anything: PS Vita platform test\n");
 
 	test_time();
@@ -398,9 +406,6 @@ int main(void)
 
 	say("\n%d passed, %d failed: %s\n", g_passed, g_failed,
 	    g_failed ? "FAILED" : "ALL PASSED");
-	if (g_log)
-		fclose(g_log);
-	g_log = NULL;
 	screen(g_failed ? RED : GREEN);
 	for (;;) {
 		memset(&pad, 0, sizeof pad);
@@ -409,6 +414,7 @@ int main(void)
 			break;
 		sceKernelDelayThread(50 * 1000);
 	}
+	say("exiting\n");
 	/* exit(), not sceKernelExitProcess: the window is released at exit */
 	exit(g_failed ? 1 : 0);
 }
