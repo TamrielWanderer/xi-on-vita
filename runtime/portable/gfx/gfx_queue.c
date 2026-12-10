@@ -314,8 +314,13 @@ static Batch *batch_get(void)
 		return b;
 	}
 	Batch *b = (Batch *)calloc(1, sizeof *b);
+	uint8_t *p = b ? (uint8_t *)malloc(FLUSH_BYTES * 2) : NULL;
+	if (!p) {
+		fprintf(stderr, "gfx queue: out of memory for a batch\n");
+		abort();
+	}
 	b->cap = FLUSH_BYTES * 2;
-	b->p = (uint8_t *)malloc(b->cap);
+	b->p = p;
 	return b;
 }
 

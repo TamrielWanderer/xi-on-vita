@@ -10,6 +10,8 @@
  * A line FFXI_NAME=value in run.args sets an environment variable, since
  * there is no shell to set one.
  */
+#include <malloc.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +19,8 @@
 #include <unistd.h>
 
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
 #include <psp2/power.h>
@@ -34,8 +38,41 @@ int xi_host_main(int argc, char **argv);
  * The C heap: the host, SDL, mbedtls and the renderer. The game's own
  * memory is not in it (plat_vita.c).
  */
-unsigned int _newlib_heap_size_user = 48 * MB;
+unsigned int _newlib_heap_size_user = 96 * MB;
 unsigned int sceUserMainThreadStackSize = 2 * MB;
+
+/*
+ * FFXI_VITA_MEMLOG=1 (run.args): the C heap in use and the main memory
+ * left, logged every 10 seconds. For sizing the heap.
+ */
+static void *mem_log(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		SceKernelFreeMemorySizeInfo info;
+		struct mallinfo m = mallinfo();
+
+		memset(&info, 0, sizeof(info));
+		info.size = sizeof(info);
+		sceKernelGetFreeMemorySize(&info);
+		fprintf(stderr,
+			"[vita] heap %u of %u MB used, main memory %u MB free\n",
+			(unsigned int)(m.uordblks / MB),
+			_newlib_heap_size_user / MB,
+			(unsigned int)(info.size_user / MB));
+		sceKernelDelayThread(10 * 1000 * 1000);
+	}
+	return NULL;
+}
+
+static void mem_log_start(void)
+{
+	const char *e = getenv("FFXI_VITA_MEMLOG");
+	pthread_t t;
+
+	if (e && *e == '1')
+		pthread_create(&t, NULL, mem_log, NULL);
+}
 
 static void net_start(void)
 {
@@ -187,6 +224,7 @@ int main(int argc, char **argv)
 	}
 	fprintf(stderr, "\n");
 
+	mem_log_start();
 	ret = xi_host_main(n, args);
 	fprintf(stderr, "[vita] host exit %d\n", ret);
 	fflush(NULL);
