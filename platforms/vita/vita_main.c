@@ -47,9 +47,11 @@ unsigned int _newlib_heap_size_user = 96 * MB;
 unsigned int sceUserMainThreadStackSize = 2 * MB;
 
 /*
- * FFXI_VITA_MEMLOG=1 (run.args): the C heap in use and the main memory
- * left, logged every 10 seconds. For sizing the heap.
+ * FFXI_VITA_MEMLOG=1 (run.args): the C heap in use, the main memory left
+ * and what the main thread is doing, logged every 10 seconds.
  */
+static SceUID g_main_thread;
+
 static void *mem_log(void *arg)
 {
 	(void)arg;
@@ -60,11 +62,19 @@ static void *mem_log(void *arg)
 		memset(&info, 0, sizeof(info));
 		info.size = sizeof(info);
 		sceKernelGetFreeMemorySize(&info);
+		SceKernelThreadInfo th;
+
+		memset(&th, 0, sizeof(th));
+		th.size = sizeof(th);
+		sceKernelGetThreadInfo(g_main_thread, &th);
 		fprintf(stderr,
-			"[vita] heap %u of %u MB used, main memory %u MB free\n",
+			"[vita] heap %u of %u MB used, main memory %u MB free, main thread status %x wait %x on %x, ran %u ms\n",
 			(unsigned int)(m.uordblks / MB),
 			_newlib_heap_size_user / MB,
-			(unsigned int)(info.size_user / MB));
+			(unsigned int)(info.size_user / MB),
+			(unsigned int)th.status, (unsigned int)th.waitType,
+			(unsigned int)th.waitId,
+			(unsigned int)(th.runClocks / 1000));
 		sceKernelDelayThread(10 * 1000 * 1000);
 	}
 	return NULL;
@@ -75,6 +85,7 @@ static void mem_log_start(void)
 	const char *e = getenv("FFXI_VITA_MEMLOG");
 	pthread_t t;
 
+	g_main_thread = sceKernelGetThreadId();
 	if (e && *e == '1')
 		pthread_create(&t, NULL, mem_log, NULL);
 }

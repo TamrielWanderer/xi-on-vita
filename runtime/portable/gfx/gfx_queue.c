@@ -313,8 +313,12 @@ static Batch *batch_get(void)
 		b->n = 0, b->cmds = 0;
 		return b;
 	}
+	if (getenv("FFXI_D3D_STEPS"))
+		rt_log("[gfxq] batch_get: allocating\n");
 	Batch *b = (Batch *)calloc(1, sizeof *b);
 	uint8_t *p = b ? (uint8_t *)malloc(FLUSH_BYTES * 2) : NULL;
+	if (getenv("FFXI_D3D_STEPS"))
+		rt_log("[gfxq] batch_get: %p %p\n", (void *)b, (void *)p);
 	if (!p) {
 		fprintf(stderr, "gfx queue: out of memory for a batch\n");
 		abort();
@@ -325,6 +329,7 @@ static Batch *batch_get(void)
 }
 
 static void batch_flush(void);
+static int batch_active(void);
 static int
 	g_batching; /* a batch's draw being recorded (batch_flush): not a reason to flush it */
 
@@ -343,6 +348,13 @@ void (*gfxq_record_hook)(void);
 
 static void *rec(uint32_t op, size_t body)
 {
+	/* Temporary, for the Vita's bring-up (FFXI_D3D_STEPS=1). */
+	int steps = getenv("FFXI_D3D_STEPS") != NULL;
+
+	if (steps)
+		rt_log("[gfxq] rec: op %u body %u hook %p batching %d active %d cur %p\n",
+		       op, (unsigned)body, (void *)gfxq_record_hook, g_batching,
+		       batch_active(), (void *)g_cur);
 	if (gfxq_record_hook)
 		gfxq_record_hook();
 	if (!g_batching)
@@ -350,8 +362,14 @@ static void *rec(uint32_t op, size_t body)
 	if (op != OP_DRAW && op != OP_SET_TARGETS)
 		g_targets_valid =
 			0; /* (a present, copy, clear or call may have bound others in the back end) */
+	if (steps)
+		rt_log("[gfxq] rec: batch flushed\n");
 	if (!g_cur)
 		g_cur = batch_get();
+	if (steps)
+		rt_log("[gfxq] rec: cur %p p %p n %u cap %u\n", (void *)g_cur,
+		       (void *)g_cur->p, (unsigned)g_cur->n,
+		       (unsigned)g_cur->cap);
 	size_t size = ALIGN16(sizeof(Cmd) + body);
 	if (g_cur->n + size > g_cur->cap) {
 		while (g_cur->n + size > g_cur->cap)
@@ -371,6 +389,8 @@ static void *rec(uint32_t op, size_t body)
 	g_cur->cmds++;
 	g_bytes += size;
 	g_op_bytes[op < 32 ? op : 0] += size;
+	if (steps)
+		rt_log("[gfxq] rec: recorded\n");
 	return c + 1;
 }
 
@@ -1370,6 +1390,11 @@ static void batch_add(const GfxDraw *d)
  * Record the batch as one draw: a single draw as it came, more as a triangle
  * list over the gathered vertices.
  */
+static int batch_active(void)
+{
+	return g_batch.active;
+}
+
 static void batch_flush(void)
 {
 	if (!g_batch.active)
