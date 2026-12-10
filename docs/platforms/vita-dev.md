@@ -103,4 +103,17 @@ Found on the way:
   variable. `emutls_vita.c` replaces it.
 - `sceIoRead` reads the card at about 9 MB/s, `fread` at 2.9 MB/s.
 
-`gen`, `host`, `setup`, `deploy` and `logs` have not been run.
+- `gen`: build 2026-11-02 translates to 17.8 MB of Thumb-2 code.
+- `host` with `XI_VITA_GFX=null`: a 13.5 MB package. It signs in to a
+  LandSandBoat server, creates the 960x544 device, plays the title music
+  and reaches the lobby's menus, with 65 MB of main memory free and 9 MB
+  of the 96 MB C heap in use.
+
+Open:
+
+- Before commit d83b83e the game stopped in `gfx_queue.c`'s `rec()` at
+  the device's first texture. Log lines added inside `rec()` made it
+  pass, even when turned off. The cause is not known. The temporary
+  `FFXI_D3D_STEPS` logging stays until it is.
+
+`deploy` and `logs` have not been run.
