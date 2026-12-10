@@ -83,8 +83,9 @@ python3 tools/build_vita.py gen               # compiles it, prints its size
 7. **Memory and speed.** The Wii's PS2 limits (`platforms/wii/wii.reg`), then
    the native engine paths with NEON.
 
-## Not verified
+## Verified
 
-The tooling was written without a VitaSDK install at hand. The Python side
-runs (argument parsing, the package images) and the probe passes a syntax
-check against stand-in headers. The first real compile is the CI job's.
+- The CI job builds the toolchain image and `xi-probe.vpk` (VitaSDK
+  2026.08, GCC 15.2.0).
+- Not run on a console yet. `gen`, `host`, `setup`, `deploy` and `logs`
+  have not been run.
