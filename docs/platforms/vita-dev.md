@@ -73,7 +73,7 @@ python3 tools/build_vita.py gen               # compiles it, prints its size
 3. **Platform layer.** `plat_posix.c` (`__vita__`): reserve, commit and
    decommit on kubridge, threads, address waits, time. `gwin.c`: a 512 MB
    window for `FFXI_VITA`. A `plat-test` as the Switch's.
-4. **Headless boot.** `platforms/vita/vita_main.c`, `sdl_vita.c`,
+4. **Headless boot.** `platforms/vita/vita_main.c` (SDL3 is VitaSDK's),
    `tls_vita.c`, `mbedtls_config.h`, with `XI_VITA_GFX=null`: sign in and
    reach the lobby in the log.
 5. **Graphics.** `runtime/portable/gfx/gfx_gxm.c` and the generator's Cg

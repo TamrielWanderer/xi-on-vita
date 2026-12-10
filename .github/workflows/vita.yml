@@ -38,6 +38,11 @@ jobs:
         run: |
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src xi-vita \
             python3 tools/build_vita.py window-test
+      - name: Host compile check
+        continue-on-error: true
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src xi-vita \
+            python3 tools/build_vita.py host-check
       - name: Thread-local storage in the objects
         run: |
           docker run --rm -v "$PWD":/src xi-vita sh -c \

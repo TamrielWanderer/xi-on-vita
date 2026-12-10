@@ -21,6 +21,8 @@
         the game as build/vita/xi-on-anything.vpk. Needs the port's sources
         (docs/platforms/vita-dev.md lists them); says which are missing.
         XI_VITA_GFX=null links gfx_null.c, to bring the rest up first.
+  python tools/build_vita.py host-check [--build <label>]
+        compile the host with graphics off and no game code, for CI
   python tools/build_vita.py setup --dir <ux0 root> [--game "<FINAL FANTASY XI folder>"]
         [--server <name or IP>] [--arg ...]
         copy the game to <ux0 root>/data/xi-on-anything/ (only files that
@@ -93,7 +95,6 @@ PORT_SOURCES = [
     'platforms/vita/vita_main.c',
     'platforms/vita/plat_vita.c',
     'platforms/vita/emutls_vita.c',
-    'platforms/vita/sdl_vita.c',
     'platforms/vita/tls_vita.c',
 ]
 GXM_SOURCES = [
@@ -442,6 +443,55 @@ def gen(a):
     return objs
 
 
+def sdl_libs():
+    """VitaSDK's SDL3 and the libraries its sdl3.pc names."""
+    pc = tc.SDK / 'arm-vita-eabi/lib/pkgconfig/sdl3.pc'
+    libs = ['-lSDL3']
+    if pc.exists():
+        for line in pc.read_text().splitlines():
+            if line.startswith(('Libs:', 'Libs.private:')):
+                libs += [w for w in line.split(':', 1)[1].split()
+                         if w.startswith('-l') and w not in libs]
+    return libs
+
+
+def host_objects(bp, thirdparty, gfx, null_gfx):
+    """Compiles the host and the port's own sources. SDL3 is VitaSDK's."""
+    thirdparty.build('mbedtls')
+    tls = thirdparty.flags('mbedtls') + MBEDTLS_CONFIG
+    hosts = [s for s in bp.HOST_SOURCES
+             if s not in bp.GFX_SOURCES and s != 'host/discord.c']
+    ours = (bp.PORTABLE + hosts + gfx + PORT_SOURCES[1:]
+            + ['host/addons_none.c', 'runtime/portable/gfx/gfx_queue.c'])
+    queue = ['-DGFX_QUEUE'] + ([] if null_gfx else ['-DGFX_GXM'])
+    objs = compile_many(ours, 'host', tls + queue + ['-Dmain=xi_host_main'])
+    return objs + compile_many(PORT_SOURCES[:1], 'entry')
+
+
+def host_check(a):
+    """Compiles the host for the Vita with graphics off and no game code.
+
+    For CI. build.h is written from recomp/meta/builds.json for the build
+    named, or the newest, so no game file is read.
+    """
+    tc.require()
+    OUT.mkdir(parents=True, exist_ok=True)
+    chosen = ROOT / 'generated' / 'build.json'
+    if not chosen.exists():
+        sys.path.insert(0, str(ROOT / 'tools'))
+        import buildinfo
+        label = a.build or sorted(buildinfo.known())[-1]
+        chosen.parent.mkdir(exist_ok=True)
+        chosen.write_text(json.dumps({'build': label, 'game': ''}))
+        print('build.h for game build', label)
+    build, bp, thirdparty = desktop_tools()
+    build.write_build_h()
+    objs = host_objects(bp, thirdparty, ['runtime/portable/gfx/gfx_null.c'],
+                        True)
+    print(f'host-check: {len(objs)} objects compiled')
+    print('SDL libraries:', ' '.join(sdl_libs()))
+
+
 def host(a):
     """The game: build/vita/xi-on-anything.vpk."""
     tc.require()
@@ -455,20 +505,11 @@ def host(a):
                          + '\n(docs/platforms/vita-dev.md, Milestones)')
     OUT.mkdir(parents=True, exist_ok=True)
     build, bp, thirdparty = desktop_tools()
-    thirdparty.build('mbedtls')
-    tls = thirdparty.flags('mbedtls') + MBEDTLS_CONFIG
-    sdl = ['-I' + str(ROOT / 'third_party/sdl3/include')]
-    hosts = [s for s in bp.HOST_SOURCES
-             if s not in bp.GFX_SOURCES and s != 'host/discord.c']
-    ours = (bp.PORTABLE + hosts + gfx + PORT_SOURCES[1:]
-            + ['host/addons_none.c', 'runtime/portable/gfx/gfx_queue.c'])
-    queue = ['-DGFX_QUEUE'] + ([] if null_gfx else ['-DGFX_GXM'])
-    objs = compile_many(ours, 'host',
-                        sdl + tls + queue + ['-Dmain=xi_host_main'])
-    objs += compile_many(PORT_SOURCES[:1], 'entry', sdl)
+    objs = host_objects(bp, thirdparty, gfx, null_gfx)
     objs += translation(a, build, bp)
     libs = ([thirdparty.archive('mbedtls')]
             + (['-lkubridge_stub'] if KUBRIDGE else [])
+            + sdl_libs()
             + sce(SCE_LIBS + HOST_SCE_LIBS) + ['-lpthread', '-lm'])
     vpk = link_vpk(objs, 'xi-on-anything', libs, TITLE, TITLE_ID)
     import buildinfo
@@ -550,6 +591,9 @@ def main():
         s = sub.add_parser(name)
         s.add_argument('--no-translate', action='store_true')
         s.set_defaults(fn=fn)
+    s = sub.add_parser('host-check')
+    s.add_argument('--build')
+    s.set_defaults(fn=host_check)
     s = sub.add_parser('setup')
     s.add_argument('--dir', required=True)
     s.add_argument('--game')
