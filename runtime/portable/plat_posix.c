@@ -2603,6 +2603,11 @@ int plat_stat(const char *path, PlatStat *st)
 	st->ctime_ms = ts_ms(s.st_birthtimespec);
 	st->atime_ms = ts_ms(s.st_atimespec);
 	st->mtime_ms = ts_ms(s.st_mtimespec);
+#elif defined(__vita__)
+	/* VitaSDK's struct stat has whole seconds only. */
+	st->ctime_ms = (uint64_t)s.st_ctime * 1000u;
+	st->atime_ms = (uint64_t)s.st_atime * 1000u;
+	st->mtime_ms = (uint64_t)s.st_mtime * 1000u;
 #else
 	st->ctime_ms = ts_ms(s.st_ctim);
 	st->atime_ms = ts_ms(s.st_atim);
