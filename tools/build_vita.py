@@ -88,6 +88,7 @@ HOST_SCE_LIBS = [
 PORT_SOURCES = [
     'platforms/vita/vita_main.c',
     'platforms/vita/plat_vita.c',
+    'platforms/vita/emutls_vita.c',
     'platforms/vita/sdl_vita.c',
     'platforms/vita/tls_vita.c',
 ]
@@ -332,6 +333,7 @@ PLAT_TEST = [
     'runtime/portable/plat_posix.c',
     'runtime/portable/gwin.c',
     'platforms/vita/plat_vita.c',
+    'platforms/vita/emutls_vita.c',
     'platforms/vita/tests/vita_plat_test.c',
 ]
 

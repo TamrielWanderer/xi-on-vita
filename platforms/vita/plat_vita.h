@@ -10,6 +10,7 @@
 void *vita_reserve(size_t size);
 int vita_commit(void *p, size_t size);
 void vita_decommit(void *p, size_t size);
+void vita_release(void);
 
 /* ms ~0u: no timeout. May return early. */
 void vita_wait32(volatile uint32_t *addr, uint32_t expected, uint32_t ms);

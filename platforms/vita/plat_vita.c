@@ -10,6 +10,7 @@
  */
 #include <pthread.h>
 #include <sched.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -24,6 +25,7 @@
 #define MAX_PAGES (0x20000000u / PAGE + 256u) /* 512 MB and gwin's guard */
 
 static unsigned char *g_base;
+static SceUID g_block = -1;
 static uint32_t g_pages;
 static uint8_t g_committed[MAX_PAGES / 8];
 static pthread_mutex_t g_mem_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -40,11 +42,13 @@ void *vita_reserve(size_t size)
 
 	if (g_base || whole / PAGE > MAX_PAGES)
 		return NULL;
-	if (kuKernelMemReserve(&addr, whole,
-			       SCE_KERNEL_MEMBLOCK_TYPE_USER_RW) < 0)
+	g_block = kuKernelMemReserve(&addr, whole,
+				     SCE_KERNEL_MEMBLOCK_TYPE_USER_RW);
+	if (g_block < 0)
 		return NULL;
 	g_base = (unsigned char *)addr;
 	g_pages = (uint32_t)(whole / PAGE);
+	atexit(vita_release);
 	return addr;
 }
 
@@ -130,6 +134,23 @@ void vita_decommit(void *ptr, size_t size)
 		return;
 	pthread_mutex_lock(&g_mem_lock);
 	each_run(lo, hi, 1, decommit_run);
+	pthread_mutex_unlock(&g_mem_lock);
+}
+
+/*
+ * Gives the window back. A process that ended with it reserved hung the
+ * console, so this runs at exit().
+ */
+void vita_release(void)
+{
+	pthread_mutex_lock(&g_mem_lock);
+	if (g_base) {
+		each_run(0, g_pages, 1, decommit_run);
+		sceKernelFreeMemBlock(g_block);
+		g_base = NULL;
+		g_pages = 0;
+		g_block = -1;
+	}
 	pthread_mutex_unlock(&g_mem_lock);
 }
 

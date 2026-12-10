@@ -38,6 +38,7 @@
 #include "gwin.h"
 #include "guest.h"
 #include "plat.h"
+#include "plat_vita.h"
 #include "runtime.h"
 
 #define DIR_ROOT "ux0:data/xi-on-anything"
@@ -212,6 +213,10 @@ static void test_memory(void)
 	}
 	plat_memory(&total, &avail);
 	say("after release: available %llu MB\n",
+	    (unsigned long long)(avail / MB));
+	vita_release();
+	plat_memory(&total, &avail);
+	say("window released: available %llu MB\n",
 	    (unsigned long long)(avail / MB));
 }
 
@@ -404,6 +409,6 @@ int main(void)
 			break;
 		sceKernelDelayThread(50 * 1000);
 	}
-	sceKernelExitProcess(0);
-	return 0;
+	/* exit(), not sceKernelExitProcess: the window is released at exit */
+	exit(g_failed ? 1 : 0);
 }

@@ -34,6 +34,11 @@ jobs:
         run: |
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src xi-vita \
             python3 tools/build_vita.py plat-test
+      - name: Thread-local storage in the objects
+        run: |
+          docker run --rm -v "$PWD":/src xi-vita sh -c \
+            'arm-vita-eabi-gcc -v 2>&1 | grep -i -E "thread model|tls";
+             arm-vita-eabi-nm build/vita/xi-plat-test.elf | grep -i -E "emutls|aeabi_read_tp" || true'
       - uses: actions/upload-artifact@v4
         with:
           name: xi-vita-vpks
