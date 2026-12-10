@@ -150,14 +150,15 @@ int main(void)
 	/* many pieces, and the whole range */
 	run(7, 16 * MB, 1 * MB, 8 * MB, 64 * KB, 64 * KB);
 	run(8, 16 * MB, 0, 16 * MB, 64 * KB, 64 * KB);
-	/* one large commit given back whole, then in halves */
+	/* one large commit given back whole */
 	run(9, 64 * MB, 1 * MB, 32 * MB, 32 * MB, 32 * MB);
-	run(10, 64 * MB, 1 * MB, 32 * MB, 32 * MB, 16 * MB);
 	/* the game's window: its size, then its first and last ranges */
-	run(11, 513 * MB, 1 * MB, 64 * KB, 64 * KB, 64 * KB);
-	run(12, 513 * MB, 511 * MB, 64 * KB, 64 * KB, 64 * KB);
-	run(13, 513 * MB, 1 * MB, 64 * MB, 64 * KB, 64 * KB);
-	run(14, 513 * MB, 1 * MB, 256 * MB, 64 * KB, 64 * KB);
+	run(10, 513 * MB, 1 * MB, 64 * KB, 64 * KB, 64 * KB);
+	run(11, 513 * MB, 511 * MB, 64 * KB, 64 * KB, 64 * KB);
+	run(12, 513 * MB, 1 * MB, 64 * MB, 64 * KB, 64 * KB);
+	run(13, 513 * MB, 1 * MB, 256 * MB, 64 * KB, 64 * KB);
+	/* last, as kubridge does not allow it: a commit given back in halves */
+	run(14, 64 * MB, 1 * MB, 32 * MB, 32 * MB, 16 * MB);
 
 	say("all cases done\n");
 	screen(GREEN);
