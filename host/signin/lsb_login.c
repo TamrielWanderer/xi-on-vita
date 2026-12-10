@@ -79,7 +79,8 @@ typedef SOCKET sock_t;
 #if defined(FFXI_WII)
 /* the Wii: no terminal (read_secret) */
 #elif !defined(__SWITCH__) && \
-	!defined(__vita__) /* the Switch, the Vita: no terminal (read_secret) */
+	!defined(             \
+		__vita__) /* the Switch, the Vita: no terminal (read_secret) */
 #include <termios.h>
 #endif
 #include <unistd.h>

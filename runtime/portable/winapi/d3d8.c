@@ -3145,9 +3145,9 @@ static void IDirect3D8_GetAdapterMonitor(Guest *g)
 }
 
 /* Temporary, for the Vita's bring-up: FFXI_D3D_STEPS=1 logs CreateDevice's steps. */
-#define STEP(s) \
-	do { \
-		if (getenv("FFXI_D3D_STEPS")) \
+#define STEP(s)                                                 \
+	do {                                                    \
+		if (getenv("FFXI_D3D_STEPS"))                   \
 			rt_log("[d3d8] CreateDevice: %s\n", s); \
 	} while (0)
 /* CreateDevice(Adapter, DeviceType, hFocusWindow, BehaviorFlags, pPresentationParameters, ppDevice) */

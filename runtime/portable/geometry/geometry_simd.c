@@ -18,8 +18,7 @@
 #if defined(__vita__)
 /* 32-bit ARM: no kernels written for it. */
 #define GEOMETRY_NONE 1
-#elif defined(FFXI_WII) || defined(FFXI_FLAT_GUEST) || \
-	defined(XI_WII_HOST_TEST)
+#elif defined(FFXI_WII) || defined(FFXI_FLAT_GUEST) || defined(XI_WII_HOST_TEST)
 /*
  * The kernels read guest floats natively, wrong on the big-endian Wii and
  * its builds under qemu-ppc.

@@ -23,12 +23,13 @@
 /*
  * Back ends that may be called only from the render thread: WebGPU in the
  * browser (the page gives it the canvas), OpenGL (its context is current only
- * there, gfx_gl.c) and deko3d (gfx_deko3d.c). Their device is brought up there.
- * Calls that answer the game (reads, finish, failures) are sent over to it
- * (call_wait) instead of running on the game thread after a drain. Other back
- * ends may be called from any thread.
+ * there, gfx_gl.c), deko3d (gfx_deko3d.c) and GXM (gfx_gxm.c). Their device
+ * is brought up there. Calls that answer the game (reads, finish, failures)
+ * are sent over to it (call_wait) instead of running on the game thread after
+ * a drain. Other back ends may be called from any thread.
  */
-#if defined(__EMSCRIPTEN__) || defined(GFX_GL) || defined(GFX_DEKO3D)
+#if defined(__EMSCRIPTEN__) || defined(GFX_GL) || defined(GFX_DEKO3D) || \
+	defined(GFX_GXM)
 #define GFXQ_OWNED 1
 #endif
 
@@ -1066,8 +1067,8 @@ GfxTex *gfxq_tex_create(int type, uint32_t d3dfmt, uint32_t w, uint32_t h,
 	int steps = getenv("FFXI_D3D_STEPS") != NULL;
 	QTex *q = (QTex *)calloc(1, sizeof *q);
 	if (steps)
-		rt_log("[gfxq] tex_create: %p, %ux%u fmt %u\n", (void *)q, w,
-		       h, d3dfmt);
+		rt_log("[gfxq] tex_create: %p, %ux%u fmt %u\n", (void *)q, w, h,
+		       d3dfmt);
 	q->fmt = d3dfmt, q->w = w, q->h = h;
 	CreateRec *r = (CreateRec *)rec(OP_TEX_CREATE, sizeof *r);
 	if (steps)

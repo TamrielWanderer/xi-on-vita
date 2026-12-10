@@ -100,9 +100,7 @@ PORT_SOURCES = [
 ]
 GXM_SOURCES = [
     'runtime/portable/gfx/gfx_gxm.c',
-    'runtime/portable/gfx/gfx_msl.c',
-    'runtime/portable/gfx/gfx_msl_shaders.c',
-    'runtime/portable/gfx/gfx_fx.c',
+    'runtime/portable/gfx/gfx_cg.c',
 ]
 
 
@@ -471,6 +469,18 @@ def host_objects(bp, thirdparty, gfx, null_gfx):
     return objs + compile_many(PORT_SOURCES[:1], 'entry')
 
 
+def defined(objs, name):
+    """The global symbols the objects whose path has name define."""
+    out = set()
+    for o in objs:
+        if name not in str(o):
+            continue
+        r = subprocess.run([tc.tool('nm'), '-g', '--defined-only', str(o)],
+                           text=True, capture_output=True, check=True)
+        out |= {line.split()[-1] for line in r.stdout.splitlines() if line}
+    return out
+
+
 def host_check(a):
     """Compiles the host for the Vita with graphics off and no game code.
 
@@ -491,6 +501,13 @@ def host_check(a):
     build.write_build_h()
     objs = host_objects(bp, thirdparty, ['runtime/portable/gfx/gfx_null.c'],
                         True)
+    gxm = compile_many(GXM_SOURCES + ['runtime/portable/gfx/gfx_queue.c'],
+                       'gxm-check', ['-DGFX_QUEUE', '-DGFX_GXM'])
+    missing = defined(objs[:-1], 'gfx_null.c') - defined(gxm, '')
+    if missing:
+        raise SystemExit('gfx_gxm.c lacks what gfx_null.c defines: '
+                         + ' '.join(sorted(missing)))
+    objs += gxm
     print(f'host-check: {len(objs)} objects compiled')
     print('SDL libraries:', ' '.join(sdl_libs()))
 

@@ -43,7 +43,7 @@ int main(int argc, char **argv);
  * The C heap: the host, SDL, mbedtls and the renderer. The game's own
  * memory is not in it (plat_vita.c).
  */
-unsigned int _newlib_heap_size_user = 96 * MB;
+unsigned int _newlib_heap_size_user = 64 * MB;
 unsigned int sceUserMainThreadStackSize = 2 * MB;
 
 /*
@@ -104,21 +104,20 @@ static void on_fault(KuKernelExceptionContext *c)
 	int n;
 	SceUID f;
 
-	n = snprintf(line, sizeof(line),
-		     "[vita] fault: %s at pc %08x lr %08x, address %08x (status %08x), thread %08x\n"
-		     "[vita]   r0 %08x r1 %08x r2 %08x r3 %08x r4 %08x r5 %08x r6 %08x r7 %08x\n"
-		     "[vita]   r8 %08x r9 %08x r10 %08x r11 %08x r12 %08x sp %08x, main at %08x\n",
-		     kind[c->exceptionType < 3 ? c->exceptionType : 0],
-		     (unsigned int)c->pc, (unsigned int)c->lr,
-		     (unsigned int)c->FAR, (unsigned int)c->FSR,
-		     (unsigned int)sceKernelGetThreadId(), (unsigned int)c->r0,
-		     (unsigned int)c->r1, (unsigned int)c->r2,
-		     (unsigned int)c->r3, (unsigned int)c->r4,
-		     (unsigned int)c->r5, (unsigned int)c->r6,
-		     (unsigned int)c->r7, (unsigned int)c->r8,
-		     (unsigned int)c->r9, (unsigned int)c->r10,
-		     (unsigned int)c->r11, (unsigned int)c->r12,
-		     (unsigned int)c->sp, (unsigned int)(uintptr_t)&main);
+	n = snprintf(
+		line, sizeof(line),
+		"[vita] fault: %s at pc %08x lr %08x, address %08x (status %08x), thread %08x\n"
+		"[vita]   r0 %08x r1 %08x r2 %08x r3 %08x r4 %08x r5 %08x r6 %08x r7 %08x\n"
+		"[vita]   r8 %08x r9 %08x r10 %08x r11 %08x r12 %08x sp %08x, main at %08x\n",
+		kind[c->exceptionType < 3 ? c->exceptionType : 0],
+		(unsigned int)c->pc, (unsigned int)c->lr, (unsigned int)c->FAR,
+		(unsigned int)c->FSR, (unsigned int)sceKernelGetThreadId(),
+		(unsigned int)c->r0, (unsigned int)c->r1, (unsigned int)c->r2,
+		(unsigned int)c->r3, (unsigned int)c->r4, (unsigned int)c->r5,
+		(unsigned int)c->r6, (unsigned int)c->r7, (unsigned int)c->r8,
+		(unsigned int)c->r9, (unsigned int)c->r10, (unsigned int)c->r11,
+		(unsigned int)c->r12, (unsigned int)c->sp,
+		(unsigned int)(uintptr_t)&main);
 	f = sceIoOpen(APP_DIR "/host64.log",
 		      SCE_O_WRONLY | SCE_O_APPEND | SCE_O_CREAT, 0666);
 	if (f >= 0) {
@@ -144,8 +143,7 @@ static void faults_start(void)
 							 NULL);
 
 		if (r < 0)
-			fprintf(stderr,
-				"[vita] no fault handler %u: 0x%x\n",
+			fprintf(stderr, "[vita] no fault handler %u: 0x%x\n",
 				(unsigned int)t, (unsigned int)r);
 	}
 }
