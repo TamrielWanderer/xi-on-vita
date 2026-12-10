@@ -2,7 +2,7 @@
  * Finds which use of kubridge's reserved memory makes freeing it hang the
  * console. tools/build_vita.py window-test builds it as a .vpk.
  *
- * It runs cases from the simplest up. Each reserves a range, commits and
+ * It runs cases in order, the ones expected to work first. Each reserves a range, commits and
  * decommits part of it, and frees it. Every step is written to
  * ux0:data/xi-on-anything/window-test.log before it runs, so after a hang
  * the last line names the case and the step.
@@ -96,6 +96,7 @@ static void run(int n, uint32_t reserve, uint32_t off, uint32_t len,
 	void *addr = NULL;
 	unsigned char *base;
 	SceUID id;
+	uint64_t t0;
 	int r = 0;
 
 	say("case %d: reserve %u KB, commit %u KB at %u KB by %u KB, "
@@ -109,21 +110,27 @@ static void run(int n, uint32_t reserve, uint32_t off, uint32_t len,
 		return;
 	if (len) {
 		say("  committing\n");
+		t0 = sceKernelGetProcessTimeWide();
 		for (uint32_t o = 0; o < len && r >= 0; o += piece)
 			r = kuKernelMemCommit(base + off + o, piece, rw, NULL);
-		say("  committed: 0x%08X\n", (unsigned int)r);
+		say("  committed: 0x%08X in %u ms\n", (unsigned int)r,
+		    (unsigned int)((sceKernelGetProcessTimeWide() - t0) /
+				   1000));
 		if (r >= 0) {
 			memset(base + off, 0x5A, len);
 			say("  written\n");
 		}
 		r = 0;
+		t0 = sceKernelGetProcessTimeWide();
 		for (uint32_t o = 0; o < len; o += back) {
 			int d = kuKernelMemDecommit(base + off + o, back);
 
 			if (d < 0)
 				r = d;
 		}
-		say("  decommitted: 0x%08X\n", (unsigned int)r);
+		say("  decommitted: 0x%08X in %u ms\n", (unsigned int)r,
+		    (unsigned int)((sceKernelGetProcessTimeWide() - t0) /
+				   1000));
 	}
 	say("  freeing\n");
 	r = sceKernelFreeMemBlock(id);
@@ -139,26 +146,26 @@ int main(void)
 	mkdir(DIR_ROOT, 0777);
 	say("XI on Anything: kubridge window test\n");
 
-	/* reserve and free alone, at three sizes */
-	run(1, 16 * MB, 0, 0, 0, 0);
-	run(2, 512 * MB, 0, 0, 0, 0);
-	run(3, 513 * MB, 0, 0, 0, 0);
-	/* one 64 KB piece: at the start, inside, at the end */
-	run(4, 16 * MB, 0, 64 * KB, 64 * KB, 64 * KB);
-	run(5, 16 * MB, 1 * MB, 64 * KB, 64 * KB, 64 * KB);
-	run(6, 16 * MB, 16 * MB - 64 * KB, 64 * KB, 64 * KB, 64 * KB);
-	/* many pieces, and the whole range */
-	run(7, 16 * MB, 1 * MB, 8 * MB, 64 * KB, 64 * KB);
-	run(8, 16 * MB, 0, 16 * MB, 64 * KB, 64 * KB);
-	/* one large commit given back whole */
-	run(9, 64 * MB, 1 * MB, 32 * MB, 32 * MB, 32 * MB);
-	/* the game's window: its size, then its first and last ranges */
-	run(10, 513 * MB, 1 * MB, 64 * KB, 64 * KB, 64 * KB);
-	run(11, 513 * MB, 511 * MB, 64 * KB, 64 * KB, 64 * KB);
-	run(12, 513 * MB, 1 * MB, 64 * MB, 64 * KB, 64 * KB);
-	run(13, 513 * MB, 1 * MB, 256 * MB, 64 * KB, 64 * KB);
-	/* last, as kubridge does not allow it: a commit given back in halves */
-	run(14, 64 * MB, 1 * MB, 32 * MB, 32 * MB, 16 * MB);
+	/*
+	 * Case 4 of the first list hung a console: 64 KB committed at the
+	 * start of a range, then freed. The probe's 4 KB and unaligned
+	 * commits did not. These cases find which sizes and alignments are
+	 * safe, the ones expected to be safe first.
+	 */
+	/* one 4 KB page */
+	run(1, 16 * MB, 0, 4 * KB, 4 * KB, 4 * KB);
+	/* 64 KB pieces that start 4 KB off a 64 KB boundary */
+	run(2, 16 * MB, 4 * KB, 64 * KB, 64 * KB, 64 * KB);
+	run(3, 16 * MB, 1 * MB + 4 * KB, 8 * MB, 64 * KB, 64 * KB);
+	run(4, 514 * MB, 1 * MB + 4 * KB, 256 * MB, 64 * KB, 64 * KB);
+	/* 1 MB and 4 MB pieces on 1 MB boundaries */
+	run(5, 16 * MB, 1 * MB, 1 * MB, 1 * MB, 1 * MB);
+	run(6, 16 * MB, 4 * MB, 4 * MB, 4 * MB, 4 * MB);
+	run(7, 16 * MB, 1 * MB, 8 * MB, 1 * MB, 1 * MB);
+	/* 4 KB pages on a 64 KB boundary, 16 in a row */
+	run(8, 16 * MB, 0, 64 * KB, 4 * KB, 4 * KB);
+	/* expected to hang: 128 KB on a 64 KB boundary */
+	run(9, 16 * MB, 0, 128 * KB, 128 * KB, 128 * KB);
 
 	say("all cases done\n");
 	screen(GREEN);
