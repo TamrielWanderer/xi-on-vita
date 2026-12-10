@@ -78,7 +78,8 @@ typedef SOCKET sock_t;
 #include <fcntl.h>
 #if defined(FFXI_WII)
 /* the Wii: no terminal (read_secret) */
-#elif !defined(__SWITCH__) /* the Switch: no terminal (read_secret) */
+#elif !defined(__SWITCH__) && \
+	!defined(__vita__) /* the Switch, the Vita: no terminal (read_secret) */
 #include <termios.h>
 #endif
 #include <unistd.h>
@@ -1114,7 +1115,7 @@ int read_secret(const char *prompt, char *out, size_t n)
 #if defined(FFXI_WII)
 	(void)prompt, (void)out, (void)n;
 	return 0; /* no terminal: the app asks */
-#elif defined(FFXI_UWP) || defined(__SWITCH__)
+#elif defined(FFXI_UWP) || defined(__SWITCH__) || defined(__vita__)
 	(void)prompt, (void)out, (void)n;
 	return 0; /* no terminal: the app asks */
 #elif defined(_WIN32)

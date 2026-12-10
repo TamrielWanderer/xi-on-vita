@@ -33,7 +33,9 @@ static int host_errno(void)
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#if !defined(__vita__) /* the Vita: no ioctl (sh_ioctlsocket) */
 #include <sys/ioctl.h>
+#endif
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -956,7 +958,11 @@ static void sh_ioctlsocket(Guest *g)
 		ioctlsocket(s->h, FIONREAD, &n);
 #else
 		int n = 0;
+#if defined(__vita__)
+		if (1) {
+#else
 		if (ioctl(s->h, FIONREAD, &n) != 0) {
+#endif
 			/* no FIONREAD (Ryubing's sockets): what a look without taking says is there; 0 left the lobby
              * waiting for replies that had come */
 			static char peek[0x10000];
