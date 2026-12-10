@@ -11,14 +11,14 @@
 
 /*
  * The vertex program for a key. Its inputs are real vertex attributes named
- * a0 .. a16 by input register, typed by the key's elements. Malloc'd. NULL
- * when the key needs something not written yet (a vs.1.x shader).
+ * va0 .. va16 by input register, typed by the key's elements. Malloc'd. NULL
+ * when a vs.1.x shader uses something the translator does not know.
  */
 char *gfx_cg_vs(const GfxVsKey *vk, const uint32_t *vs_tokens);
 /*
  * The fragment program for a key. It reads the first ntex texture coordinate
  * sets of the vertex program it is drawn with. Its samplers are tex0 .. tex7
- * by stage. Malloc'd, or NULL (a ps.1.x shader).
+ * by stage. Malloc'd, or NULL when a ps.1.x shader cannot be translated.
  */
 char *gfx_cg_fs(const GfxFsKey *fk, int ntex, const uint32_t *ps_tokens);
 

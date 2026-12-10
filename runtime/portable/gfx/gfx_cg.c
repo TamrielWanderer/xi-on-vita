@@ -14,7 +14,11 @@
  *   - D3D8 puts pixel centers on integers and GXM on half-integers, so
  *     every position moves by half a pixel.
  *
- * Not written yet: vs.1.x and ps.1.x shaders, flat shading.
+ * The game's own shaders (vs.1.x, ps.1.x token streams) are translated
+ * instruction by instruction onto float4 registers, as
+ * gfx_hlsl_shaders.c does.
+ *
+ * Not written yet: flat shading.
  */
 #include <stdarg.h>
 #include <stddef.h>
@@ -146,21 +150,21 @@ static void emit_fetch(struct sb *b, const GfxVsKey *k, int reg)
 	}
 	switch (e->type) {
 	case GFX_FLOAT1:
-		put(b, "  float4 v%d = float4(a%d, 0.0, 0.0, 1.0);\n", reg,
+		put(b, "  float4 v%d = float4(va%d, 0.0, 0.0, 1.0);\n", reg,
 		    reg);
 		break;
 	case GFX_FLOAT2:
 	case GFX_SHORT2:
-		put(b, "  float4 v%d = float4(a%d, 0.0, 1.0);\n", reg, reg);
+		put(b, "  float4 v%d = float4(va%d, 0.0, 1.0);\n", reg, reg);
 		break;
 	case GFX_FLOAT3:
-		put(b, "  float4 v%d = float4(a%d, 1.0);\n", reg, reg);
+		put(b, "  float4 v%d = float4(va%d, 1.0);\n", reg, reg);
 		break;
 	case GFX_D3DCOLOR: /* the bytes are b, g, r, a */
-		put(b, "  float4 v%d = a%d.zyxw;\n", reg, reg);
+		put(b, "  float4 v%d = va%d.zyxw;\n", reg, reg);
 		break;
 	default:
-		put(b, "  float4 v%d = a%d;\n", reg, reg);
+		put(b, "  float4 v%d = va%d;\n", reg, reg);
 		break;
 	}
 }
@@ -200,7 +204,7 @@ static void emit_vs_signature(struct sb *b, const GfxVsKey *k)
 	put(b, "void main(\n");
 	for (int r = 0; r < GFX_NREGS; ++r)
 		if (k->el[r].used)
-			put(b, "  %s a%d,\n", attr_type(k->el[r].type), r);
+			put(b, "  %s va%d,\n", attr_type(k->el[r].type), r);
 	put(b, "  out float4 o_pos : POSITION,\n"
 	       "  out float4 o_d : COLOR0,\n"
 	       "  out float4 o_s : COLOR1,\n");
@@ -432,13 +436,515 @@ static void emit_ff_vs(struct sb *b, const GfxVsKey *k)
 	emit_vs_end(b);
 }
 
+/* --- the game's own shaders --- */
+/*
+ * D3D8 token layout. An instruction token holds the opcode in bits 0-15 and
+ * no length, so the parameter count comes from the opcode. A parameter token
+ * holds the register number in bits 0-10 and the type in bits 28-30. A
+ * destination adds the write mask (16-19), result modifier (20-23:
+ * saturate) and shift (24-27). A source adds the swizzle (16-23), source
+ * modifier (24-27) and, in vertex shaders, relative addressing through a0.x
+ * (bit 13).
+ */
+enum {
+	R_TEMP,
+	R_INPUT,
+	R_CONST,
+	R_ADDR, /* vs: a0; ps: t# */
+	R_RASTOUT,
+	R_ATTROUT,
+	R_TEXCRDOUT,
+};
+
+#define ONES "float4(1.0, 1.0, 1.0, 1.0)"
+#define ZEROS "float4(0.0, 0.0, 0.0, 0.0)"
+#define HUGE_F "3.0e38"
+
+static int nparams(uint32_t op)
+{
+	switch (op) {
+	case 0: /* nop */
+		return 0;
+	case 64: /* texcoord, texkill, tex */
+	case 65:
+	case 66:
+		return 1;
+	case 1:
+	case 6:
+	case 7:
+	case 14:
+	case 15:
+	case 16:
+	case 19:
+	case 67:
+	case 68:
+	case 69:
+	case 70:
+	case 71:
+	case 72:
+	case 73:
+	case 74:
+	case 75:
+	case 77:
+	case 78:
+	case 79:
+		return 2;
+	case 2:
+	case 3:
+	case 5:
+	case 8:
+	case 9:
+	case 10:
+	case 11:
+	case 12:
+	case 13:
+	case 17:
+	case 20: /* m4x4 .. m3x2 */
+	case 21:
+	case 22:
+	case 23:
+	case 24:
+	case 76: /* texm3x3spec */
+		return 3;
+	case 4: /* mad, lrp, cnd, cmp */
+	case 18:
+	case 80:
+	case 88:
+		return 4;
+	case 81: /* def */
+		return 5;
+	default:
+		return -1;
+	}
+}
+
+static const char *const SWZ = "xyzw";
+
+/* A source operand as a float4 expression. */
+static void src_expr(char *out, size_t n, uint32_t t, int ps)
+{
+	uint32_t type = (t >> 28) & 7, num = t & 0x7FF, mod = (t >> 24) & 0xF;
+	uint32_t sw = (t >> 16) & 0xFF;
+	char reg[64], v[128];
+
+	switch (type) {
+	case R_TEMP:
+		snprintf(reg, sizeof(reg), "r%u", (unsigned int)num);
+		break;
+	case R_INPUT:
+		snprintf(reg, sizeof(reg), "v%u", (unsigned int)num);
+		break;
+	case R_CONST:
+		if (!ps && (t & 0x2000))
+			snprintf(
+				reg, sizeof(reg),
+				"u_vsc[(int)clamp(floor(a0.x) + %u.0, 0.0, 95.0)]",
+				(unsigned int)num);
+		else if (ps)
+			snprintf(reg, sizeof(reg), "c%u", (unsigned int)num);
+		else
+			snprintf(reg, sizeof(reg), "u_vsc[%u]",
+				 (unsigned int)(num < GFX_NVSC ? num : 0));
+		break;
+	case R_ADDR:
+		if (ps)
+			snprintf(reg, sizeof(reg), "t%u", (unsigned int)num);
+		else
+			snprintf(reg, sizeof(reg), "a0");
+		break;
+	default:
+		snprintf(reg, sizeof(reg), ZEROS);
+		break;
+	}
+	if (sw != 0xE4)
+		snprintf(v, sizeof(v), "%s.%c%c%c%c", reg, SWZ[sw & 3],
+			 SWZ[(sw >> 2) & 3], SWZ[(sw >> 4) & 3],
+			 SWZ[(sw >> 6) & 3]);
+	else
+		snprintf(v, sizeof(v), "%s", reg);
+	switch (mod) {
+	case 1:
+		snprintf(out, n, "(-%s)", v);
+		break;
+	case 2:
+		snprintf(out, n, "(%s - 0.5)", v);
+		break;
+	case 3:
+		snprintf(out, n, "(-(%s - 0.5))", v);
+		break;
+	case 4:
+		snprintf(out, n, "((%s - 0.5) * 2.0)", v);
+		break;
+	case 5:
+		snprintf(out, n, "(-((%s - 0.5) * 2.0))", v);
+		break;
+	case 6:
+		snprintf(out, n, "(1.0 - %s)", v);
+		break;
+	case 7:
+		snprintf(out, n, "(%s * 2.0)", v);
+		break;
+	case 8:
+		snprintf(out, n, "(-(%s * 2.0))", v);
+		break;
+	case 9:
+		snprintf(out, n, "(%s / %s.z)", v, v);
+		break;
+	case 10:
+		snprintf(out, n, "(%s / %s.w)", v, v);
+		break;
+	default:
+		snprintf(out, n, "%s", v);
+		break;
+	}
+}
+
+/* A destination register's name. 0 when it is not one we can write. */
+static int dst_name(char *out, size_t n, uint32_t t, int ps)
+{
+	uint32_t type = (t >> 28) & 7, num = t & 0x7FF;
+
+	switch (type) {
+	case R_TEMP:
+		snprintf(out, n, "r%u", (unsigned int)num);
+		return ps ? num < 2 : num < 12;
+	case R_ADDR:
+		if (ps)
+			snprintf(out, n, "t%u", (unsigned int)num);
+		else
+			snprintf(out, n, "a0");
+		return ps ? num < 4 : 1;
+	case R_RASTOUT:
+		if (ps)
+			return 0;
+		snprintf(out, n, "%s",
+			 num == 0 ? "oPos" :
+			 num == 1 ? "oFog" :
+				    "oPts");
+		return 1;
+	case R_ATTROUT:
+		snprintf(out, n, "oD%u", (unsigned int)(num & 1));
+		return !ps;
+	case R_TEXCRDOUT:
+		snprintf(out, n, "oT%u", (unsigned int)(num & 7));
+		return !ps && num < 8;
+	default:
+		return 0;
+	}
+}
+
+/* dst.mask = value, a float4, with the result modifiers. */
+static void write_dst(struct sb *b, uint32_t d, const char *value, int ps)
+{
+	uint32_t mask = (d >> 16) & 0xF, sat = (d >> 20) & 1;
+	uint32_t shift = (d >> 24) & 0xF;
+	const char *scale = shift == 1	? " * 2.0" :
+			    shift == 2	? " * 4.0" :
+			    shift == 3	? " * 8.0" :
+			    shift == 15 ? " * 0.5" :
+			    shift == 14 ? " * 0.25" :
+			    shift == 13 ? " * 0.125" :
+					  "";
+	char name[32], m[5] = { 0 };
+	int k = 0;
+
+	if (!dst_name(name, sizeof(name), d, ps))
+		return;
+	for (int i = 0; i < 4; ++i)
+		if (mask & (1u << i))
+			m[k++] = SWZ[i];
+	if (mask == 0xF || mask == 0)
+		snprintf(m, sizeof(m), "xyzw");
+	/* ps.1.x registers hold -1 to 1. */
+	put(b, "  %s.%s = %s((%s)%s%s).%s;\n", name, m,
+	    sat ? "saturate" :
+	    ps	? "clamp" :
+		  "",
+	    value, scale, !sat && ps ? ", -1.0, 1.0" : "", m);
+}
+
+/* The arithmetic both shader types share. 0 if op is not one of them. */
+static int arith(struct sb *b, uint32_t op, const uint32_t *p, int ps)
+{
+	char s0[160] = "", s1[160] = "", s2[160] = "", e[900];
+
+	if (nparams(op) >= 2)
+		src_expr(s0, sizeof(s0), p[1], ps);
+	if (nparams(op) >= 3)
+		src_expr(s1, sizeof(s1), p[2], ps);
+	if (nparams(op) >= 4)
+		src_expr(s2, sizeof(s2), p[3], ps);
+	switch (op) {
+	case 1:
+		snprintf(e, sizeof(e), "%s", s0);
+		break;
+	case 2:
+		snprintf(e, sizeof(e), "%s + %s", s0, s1);
+		break;
+	case 3:
+		snprintf(e, sizeof(e), "%s - %s", s0, s1);
+		break;
+	case 4:
+		snprintf(e, sizeof(e), "%s * %s + %s", s0, s1, s2);
+		break;
+	case 5:
+		snprintf(e, sizeof(e), "%s * %s", s0, s1);
+		break;
+	case 6:
+		snprintf(e, sizeof(e),
+			 ONES " * (%s.w == 0.0 ? " HUGE_F " : 1.0 / %s.w)", s0,
+			 s0);
+		break;
+	case 7:
+		snprintf(e, sizeof(e),
+			 ONES " * (%s.w == 0.0 ? " HUGE_F
+			      " : rsqrt(abs(%s.w)))",
+			 s0, s0);
+		break;
+	case 8:
+		snprintf(e, sizeof(e), ONES " * dot(%s.xyz, %s.xyz)", s0, s1);
+		break;
+	case 9:
+		snprintf(e, sizeof(e), ONES " * dot(%s, %s)", s0, s1);
+		break;
+	case 10:
+		snprintf(e, sizeof(e), "min(%s, %s)", s0, s1);
+		break;
+	case 11:
+		snprintf(e, sizeof(e), "max(%s, %s)", s0, s1);
+		break;
+	case 12: /* slt */
+		snprintf(e, sizeof(e), ONES " - step(%s, %s)", s1, s0);
+		break;
+	case 13: /* sge */
+		snprintf(e, sizeof(e), "step(%s, %s)", s1, s0);
+		break;
+	case 14:
+	case 78:
+		snprintf(e, sizeof(e), ONES " * exp2(%s.w)", s0);
+		break;
+	case 15:
+	case 79:
+		snprintf(e, sizeof(e),
+			 ONES " * (%s.w == 0.0 ? -" HUGE_F
+			      " : log2(abs(%s.w)))",
+			 s0, s0);
+		break;
+	case 16:
+		snprintf(
+			e, sizeof(e),
+			"float4(1.0, max(%s.x, 0.0), (%s.x > 0.0 && %s.y > 0.0) ? pow(%s.y, clamp(%s.w, -127.9961, 127.9961)) : 0.0, 1.0)",
+			s0, s0, s0, s0, s0);
+		break;
+	case 17:
+		snprintf(e, sizeof(e), "float4(1.0, %s.y * %s.y, %s.z, %s.w)",
+			 s0, s1, s0, s1);
+		break;
+	case 18:
+		snprintf(e, sizeof(e), "lerp(%s, %s, %s)", s2, s1, s0);
+		break;
+	case 19:
+		snprintf(e, sizeof(e), "frac(%s)", s0);
+		break;
+	case 80: /* cnd: r0.a */
+		snprintf(e, sizeof(e), "(%s.w > 0.5 ? %s : %s)", s0, s1, s2);
+		break;
+	case 88:
+		snprintf(e, sizeof(e), "lerp(%s, %s, step(0.0, %s))", s2, s1,
+			 s0);
+		break;
+	default:
+		return 0;
+	}
+	write_dst(b, p[0], e, ps);
+	return 1;
+}
+
+/* m4x4 to m3x2: dot products with consecutive constant rows. */
+static void matrix_op(struct sb *b, uint32_t op, const uint32_t *p)
+{
+	int rows = op == 20 ? 4 :
+		   op == 21 ? 3 :
+		   op == 22 ? 4 :
+		   op == 23 ? 3 :
+			      2;
+	int three = op >= 22;
+	char s0[160], name[32], row[160];
+
+	src_expr(s0, sizeof(s0), p[1], 0);
+	if (!dst_name(name, sizeof(name), p[0], 0))
+		return;
+	for (int i = 0; i < rows; ++i) {
+		src_expr(row, sizeof(row), p[2] + (uint32_t)i, 0);
+		if (three)
+			put(b, "  %s.%c = dot(%s.xyz, %s.xyz);\n", name, SWZ[i],
+			    s0, row);
+		else
+			put(b, "  %s.%c = dot(%s, %s);\n", name, SWZ[i], s0,
+			    row);
+	}
+}
+
+static int emit_vs1(struct sb *b, const GfxVsKey *k, const uint32_t *t)
+{
+	if (!t || (t[0] & 0xFFFF0000u) != 0xFFFE0000u)
+		return 0;
+	emit_vs_signature(b, k);
+	/* The inputs the declaration maps: v# is its register. */
+	for (int r = 0; r < GFX_NREGS; ++r)
+		emit_fetch(b, k, r);
+	for (int i = 0; i < 12; ++i)
+		put(b, "  float4 r%d = " ZEROS ";\n", i);
+	put(b, "  float4 a0 = " ZEROS ";\n"
+	       "  float4 oPos = float4(0.0, 0.0, 0.0, 1.0);\n"
+	       "  float4 oFog = " ONES ";\n  float4 oPts = " ONES ";\n"
+	       "  float4 oD0 = " ZEROS ";\n  float4 oD1 = " ZEROS ";\n");
+	for (int i = 0; i < 8; ++i)
+		put(b, "  float4 oT%d = " ZEROS ";\n", i);
+	for (uint32_t i = 1; i < 65536;) {
+		uint32_t tok = t[i], op = tok & 0xFFFF;
+		const uint32_t *p = &t[i + 1];
+		int np;
+
+		if (tok == 0x0000FFFFu)
+			break;
+		if (op == 0xFFFE) { /* a comment */
+			i += 1 + ((tok >> 16) & 0x7FFF);
+			continue;
+		}
+		np = nparams(op);
+		if (np >= 0 && op >= 20 && op <= 24) {
+			matrix_op(b, op, p);
+		} else if (np < 0 ||
+			   (op != 81 && op != 0 && !arith(b, op, p, 0))) {
+			fprintf(stderr,
+				"[recomp] gfx: vs opcode %u not translated\n",
+				(unsigned int)op);
+			return 0;
+		}
+		i += 1 + (uint32_t)np;
+	}
+	put(b, "  o_pos = oPos;\n  o_d = saturate(oD0);\n"
+	       "  o_s = saturate(oD1);\n  o_fz = float2(oFog.x, oPos.w);\n");
+	for (int i = 0; i < k->ntex; ++i)
+		put(b, "  o_t%d = oT%d;\n", i, i);
+	emit_vs_end(b);
+	return 1;
+}
+
+static void float_text(char *out, size_t n, uint32_t bits)
+{
+	float f;
+
+	memcpy(&f, &bits, sizeof(f));
+	if (f != f || f > 3.0e38f || f < -3.0e38f)
+		f = f < 0 ? -3.0e38f : 3.0e38f;
+	snprintf(out, n, "%.9g", (double)f);
+	if (!strpbrk(out, ".e"))
+		snprintf(out + strlen(out), n - strlen(out), ".0");
+}
+
+/* The body of a ps.1.0 to ps.1.3 shader. The result is left in r0. */
+static int emit_ps1(struct sb *b, const GfxFsKey *k, int ntex,
+		    const uint32_t *t)
+{
+	uint32_t minor;
+
+	if (!t || (t[0] & 0xFFFF0000u) != 0xFFFF0000u)
+		return 0;
+	minor = t[0] & 0xFF;
+	if (((t[0] >> 8) & 0xFF) != 1 || minor > 3) {
+		fprintf(stderr,
+			"[recomp] gfx: pixel shader version %08x not translated\n",
+			(unsigned int)t[0]);
+		return 0;
+	}
+	put(b, "  float4 r0 = " ZEROS ";\n  float4 r1 = " ZEROS ";\n"
+	       "  float4 v0 = vin_d;\n  float4 v1 = vin_s;\n");
+	for (int i = 0; i < 4; ++i)
+		put(b, "  float4 t%d = " ZEROS ";\n", i);
+	for (int c = 0; c < GFX_NPSC; ++c) /* def replaces these */
+		put(b, "  float4 c%d = u_psc[%d];\n", c, c);
+	for (uint32_t i = 1; i < 65536;) {
+		uint32_t tok = t[i], op = tok & 0xFFFF;
+		const uint32_t *p = &t[i + 1];
+		uint32_t n = p[0] & 0x7FF;
+		char f[4][32], coord[40];
+		int np;
+
+		if (tok == 0x0000FFFFu)
+			break;
+		if (op == 0xFFFE) {
+			i += 1 + ((tok >> 16) & 0x7FFF);
+			continue;
+		}
+		np = nparams(op);
+		if (np < 0 || ((op == 64 || op == 65 || op == 66) && n > 3) ||
+		    (op == 81 && n >= GFX_NPSC))
+			goto unknown;
+		if ((int)n < ntex)
+			snprintf(coord, sizeof(coord), "vin_t%u",
+				 (unsigned int)n);
+		else
+			snprintf(coord, sizeof(coord), ZEROS);
+		switch (op) {
+		case 0:
+			break;
+		case 81: /* def c#, x, y, z, w */
+			for (int j = 0; j < 4; ++j)
+				float_text(f[j], sizeof(f[j]), p[1 + j]);
+			put(b, "  c%u = float4(%s, %s, %s, %s);\n",
+			    (unsigned int)n, f[0], f[1], f[2], f[3]);
+			break;
+		case 66: /* tex t# */
+			if (k->st[n].tex == 2)
+				put(b, "  t%u = texCUBE(tex%u, %s.xyz);\n",
+				    (unsigned int)n, (unsigned int)n, coord);
+			else if (k->st[n].tex)
+				put(b, "  t%u = tex2D(tex%u, %s.xy);\n",
+				    (unsigned int)n, (unsigned int)n, coord);
+			else
+				put(b, "  t%u = float4(0.0, 0.0, 0.0, 1.0);\n",
+				    (unsigned int)n);
+			break;
+		case 64: /* texcoord */
+			put(b, "  t%u = float4(saturate(%s.xyz), 1.0);\n",
+			    (unsigned int)n, coord);
+			break;
+		case 65: /* texkill */
+			put(b,
+			    "  if (%s.x < 0.0 || %s.y < 0.0 || %s.z < 0.0)\n"
+			    "    discard;\n",
+			    coord, coord, coord);
+			break;
+		default:
+			if (!arith(b, op, p, 1))
+				goto unknown;
+			break;
+		}
+		i += 1 + (uint32_t)np;
+		continue;
+unknown:
+		fprintf(stderr, "[recomp] gfx: ps opcode %u not translated\n",
+			(unsigned int)op);
+		return 0;
+	}
+	return 1;
+}
+
 char *gfx_cg_vs(const GfxVsKey *vk, const uint32_t *vs_tokens)
 {
 	struct sb b = { 0 };
 
-	(void)vs_tokens;
-	if (vk->prog)
-		return NULL;
+	if (vk->prog) {
+		put(&b, "uniform float4 u_vp;\nuniform float4 u_vsc[%d];\n",
+		    GFX_NVSC);
+		if (!emit_vs1(&b, vk, vs_tokens)) {
+			free(b.s);
+			return NULL;
+		}
+		return b.s;
+	}
 	emit_uniforms(&b, 1, vk->lighting && !vk->rhw ? vk->nlights : 0);
 	emit_ff_vs(&b, vk);
 	return b.s;
@@ -667,10 +1173,17 @@ char *gfx_cg_fs(const GfxFsKey *fk, int ntex, const uint32_t *ps_tokens)
 {
 	struct sb b = { 0 };
 
-	(void)ps_tokens;
-	if (fk->prog)
-		return NULL;
 	emit_uniforms(&b, 0, 0);
+	if (fk->prog) {
+		put(&b, "uniform float4 u_psc[%d];\n", GFX_NPSC);
+		emit_fs_signature(&b, fk, ntex);
+		if (!emit_ps1(&b, fk, ntex, ps_tokens)) {
+			free(b.s);
+			return NULL;
+		}
+		emit_fs_tail(&b, fk, "r0");
+		return b.s;
+	}
 	emit_ff_fs(&b, fk, ntex);
 	return b.s;
 }

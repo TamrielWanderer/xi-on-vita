@@ -732,7 +732,7 @@ static struct shader *shader_make(const char *src, int fragment)
 	for (int r = 0; r < GFX_NREGS; ++r) {
 		const SceGxmProgramParameter *p;
 
-		snprintf(name, sizeof(name), "a%d", r);
+		snprintf(name, sizeof(name), "va%d", r);
 		p = fragment ? NULL :
 			       sceGxmProgramFindParameterByName(gxp, name);
 		s->areg[r] =
@@ -766,7 +766,7 @@ static void log_missing(const char *what, uint32_t prog)
 			return;
 	if (nseen < 16)
 		seen[nseen++] = prog;
-	LOG("%s %08x is not translated yet: its draws are skipped\n", what,
+	LOG("%s %08x could not be translated: its draws are skipped\n", what,
 	    (unsigned int)prog);
 }
 
@@ -781,9 +781,9 @@ static struct shader *vshader_get(const GfxDraw *d)
 	e = map_find(&g_vshaders, &k, sizeof(k));
 	if (e)
 		return e->obj;
-	if (k.prog)
-		log_missing("vertex shader", k.prog);
 	src = gfx_cg_vs(&k, d->vs_tokens);
+	if (!src && k.prog)
+		log_missing("vertex shader", k.prog);
 	s = shader_make(src, 0);
 	free(src);
 	map_put(&g_vshaders, &k, sizeof(k), s);
@@ -809,9 +809,9 @@ static struct shader *fshader_get(const GfxDraw *d)
 	e = map_find(&g_fshaders, &k, sizeof(k));
 	if (e)
 		return e->obj;
-	if (k.fs.prog)
-		log_missing("pixel shader", k.fs.prog);
 	src = gfx_cg_fs(&k.fs, (int)k.ntex, d->ps_tokens);
+	if (!src && k.fs.prog)
+		log_missing("pixel shader", k.fs.prog);
 	s = shader_make(src, 1);
 	free(src);
 	map_put(&g_fshaders, &k, sizeof(k), s);
