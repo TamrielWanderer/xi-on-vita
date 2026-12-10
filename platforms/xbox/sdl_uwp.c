@@ -724,6 +724,8 @@ SDL_Keymod SDL_GetModState(void)
 			m |= SDL_KMOD_SHIFT;
 		if (k[SDL_SCANCODE_LALT] || k[SDL_SCANCODE_RALT])
 			m |= SDL_KMOD_ALT;
+		if (k[SDL_SCANCODE_LGUI] || k[SDL_SCANCODE_RGUI])
+			m |= SDL_KMOD_GUI;
 	}
 	return m;
 }

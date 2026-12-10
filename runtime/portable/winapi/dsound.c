@@ -179,23 +179,9 @@ static void update_gain(Buf *b)
 	b->gain_r = v * (b->pan < 0 ? db_gain(b->pan) : 1.0f);
 }
 
-static Buf *buf(uint32_t p)
-{
-	if (!p)
-		return NULL;
-	uint32_t i = rd32(p + 4);
-	return i < MAX_BUFS && g_bufs[i].used &&
-			       (g_bufs[i].guest == p ||
-				g_bufs[i].notify_guest == p) ?
-		       &g_bufs[i] :
-		       NULL;
-}
-
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 /*
  * The buffer of a COM pointer and the index read from it. buf_index runs
- * before g_mix is taken, so no guest page is touched with it held: the
- * output's thread would miss blocks while a fault waits for the card.
+ * before g_mix is taken, so no guest memory is touched while g_mix is held.
  */
 static uint32_t buf_index(uint32_t p)
 {
@@ -211,7 +197,60 @@ static Buf *buf_at(uint32_t p, uint32_t i)
 		       NULL;
 }
 
+#if !defined(__SWITCH__) && !defined(__EMSCRIPTEN__) && !defined(FFXI_UWP) && \
+	!defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
+/* Max spin before mix_lock drops gt_lock (a typical 512-frame mix). */
+#define MIX_SPIN_NS 100000ull
 #endif
+
+/*
+ * Acquires g_mix without holding gt_lock across a long wait on the audio
+ * thread. Spins briefly on SDL_TryLockMutex first so normal mixes avoid
+ * dropping gt_lock and paying a guest-quantum wait to get it back.
+ * Callers must not access guest memory between mix_lock and mix_unlock.
+ * Every reader and writer of g_bufs and g_st takes g_mix so concurrent guest
+ * threads running while gt_lock is dropped cannot race on buffer state.
+ * Returns -1 if g_mix does not exist, 0 if locked keeping gt_lock, 1 if
+ * gt_lock was dropped while waiting and must be re-acquired on unlock.
+ */
+static int mix_lock(void)
+{
+	if (!g_mix)
+		return -1;
+#ifdef MIX_SPIN_NS
+	if (SDL_TryLockMutex(g_mix))
+		return 0;
+	if (gt_holds()) {
+		if (!gt_spin_yields()) {
+			uint64_t t0 = rt_monotonic_ns();
+			unsigned int pauses = 16;
+
+			do {
+				for (unsigned int i = 0; i < pauses; ++i)
+					plat_pause();
+				if (pauses < 256)
+					pauses *= 2;
+				if (SDL_TryLockMutex(g_mix))
+					return 0;
+			} while (rt_monotonic_ns() - t0 < MIX_SPIN_NS);
+		}
+		gt_unlock();
+		SDL_LockMutex(g_mix);
+		return 1;
+	}
+#endif
+	SDL_LockMutex(g_mix);
+	return 0;
+}
+
+static void mix_unlock(int state)
+{
+	if (state < 0)
+		return;
+	SDL_UnlockMutex(g_mix);
+	if (state > 0)
+		gt_lock();
+}
 /* --- the mixer (SDL's audio thread) ------------------------------------------------------------------ */
 static uint32_t cursor_bytes(const Buf *b)
 {
@@ -643,15 +682,18 @@ static int audio_open(void)
 static uint32_t com_new(uint32_t vtbl, uint32_t index)
 {
 	uint32_t p = gheap_alloc(8, 1);
+
+	if (!p)
+		return 0;
 	wr32(p, vtbl);
 	wr32(p + 4, index);
 	return p;
 }
 
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 static void buf_free(Buf *b)
 {
 	if (b->data && --b->data->refs == 0) {
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 		/* Released while playing or before the sweep, under g_pin. */
 		if (b->data->pinned) {
 			b->data->pinned = 0;
@@ -661,7 +703,6 @@ static void buf_free(Buf *b)
 			g_st.unpins++;
 		}
 		g_st.live_bytes -= b->data->size;
-#endif
 		if (b->data->mem)
 			gheap_free(b->data->mem);
 		free(b->data);
@@ -684,6 +725,25 @@ static Buf *buf_new(void)
 			b->guest = com_new(g_vtbl_buf, (uint32_t)i);
 			if (++g_st.live > g_st.peak_live)
 				g_st.peak_live = g_st.live;
+			return b;
+		}
+	return NULL;
+}
+#endif
+
+static Buf *buf_take_slot(uint32_t com, uint32_t *slot_out)
+{
+	for (int i = 0; i < MAX_BUFS; ++i)
+		if (!g_bufs[i].used) {
+			Buf *b = &g_bufs[i];
+
+			memset(b, 0, sizeof(*b));
+			b->used = 1;
+			b->refs = 1;
+			b->guest = com;
+			if (++g_st.live > g_st.peak_live)
+				g_st.peak_live = g_st.live;
+			*slot_out = (uint32_t)i;
 			return b;
 		}
 	return NULL;
@@ -827,46 +887,108 @@ static void DS_CreateSoundBuffer(Guest *g)
 static void DS_CreateSoundBuffer(Guest *g)
 {
 	uint32_t d = ARG(1);
+
 	wr32(ARG(2), 0);
 	if (ARG(3))
 		RET(DSERR_NOAGGREGATION, 4);
 	if (!d || rd32(d) < 20)
 		RET(DSERR_INVALIDPARAM, 4);
 	uint32_t flags = rd32(d + 4), bytes = rd32(d + 8), wfx = rd32(d + 16);
-	SDL_LockMutex(g_mix);
-	Buf *b = buf_new();
+	const int primary = (flags & DSBCAPS_PRIMARYBUFFER) != 0;
+	uint32_t fail_tag = 0, fail_ch = 0, fail_bits = 0, fail_rate = 0;
+	Data *data = NULL;
+	uint32_t com = 0, slot = 0;
+	Buf f;
+	int good, oom = 0;
+
+	memset(&f, 0, sizeof(f));
+	good = primary ||
+	       (read_format(wfx, &f) && bytes >= 4 && bytes <= 0x0FFFFFFFu);
+	if (!good) {
+		fail_tag = wfx ? rd16(wfx) : 0xFFFFu;
+		fail_ch = wfx ? rd16(wfx + 2) : 0;
+		fail_bits = wfx ? rd16(wfx + 14) : 0;
+		fail_rate = wfx ? rd32(wfx + 4) : bytes;
+	} else {
+		if (!primary) {
+			data = (Data *)calloc(1, sizeof(Data));
+			if (!data) {
+				oom = 1;
+			} else {
+				data->refs = 1;
+				data->size = bytes - bytes % f.block;
+				data->mem = gheap_alloc(data->size, 1);
+				if (!data->mem) {
+					free(data);
+					data = NULL;
+					oom = 1;
+				} else if (f.bits == 8) {
+					memset(GUEST_PTR(data->mem), 0x80,
+					       data->size);
+				}
+			}
+		}
+		if (!oom) {
+			com = gheap_alloc(8, 1);
+			if (!com) {
+				if (data) {
+					gheap_free(data->mem);
+					free(data);
+					data = NULL;
+				}
+				oom = 1;
+			}
+		}
+	}
+	int dropped = mix_lock();
+
+	if (!good) {
+		g_st.failed++;
+		g_st.fail_flags = flags;
+		g_st.fail_tag = fail_tag;
+		g_st.fail_ch = fail_ch;
+		g_st.fail_bits = fail_bits;
+		g_st.fail_rate = fail_rate;
+		mix_unlock(dropped);
+		RET(bytes < 4 ? DSERR_INVALIDPARAM : DSERR_BADFORMAT, 4);
+	}
+	if (oom) {
+		g_st.failed++;
+		mix_unlock(dropped);
+		RET(DSERR_OUTOFMEMORY, 4);
+	}
+	Buf *b = buf_take_slot(com, &slot);
+
 	if (!b) {
 		g_st.failed++;
-		SDL_UnlockMutex(g_mix);
+		mix_unlock(dropped);
+		gheap_free(com);
+		if (data) {
+			gheap_free(data->mem);
+			free(data);
+		}
 		RET(DSERR_OUTOFMEMORY, 4);
 	}
 	b->flags = flags | DSBCAPS_LOCSOFTWARE;
-	b->primary = (flags & DSBCAPS_PRIMARYBUFFER) != 0;
+	b->primary = primary;
 	if (b->primary) {
-		b->channels = 2, b->bits = 16, b->rate = b->freq = 22050,
+		b->channels = 2;
+		b->bits = 16;
+		b->rate = b->freq = 22050;
 		b->block = 4;
-	} else if (!read_format(wfx, b) || bytes < 4 || bytes > 0x0FFFFFFFu) {
-		g_st.failed++;
-		g_st.fail_flags = flags;
-		g_st.fail_tag = wfx ? rd16(wfx) : 0xFFFFu;
-		g_st.fail_ch = wfx ? rd16(wfx + 2) : 0;
-		g_st.fail_bits = wfx ? rd16(wfx + 14) : 0;
-		g_st.fail_rate = wfx ? rd32(wfx + 4) : bytes;
-		buf_free(b);
-		SDL_UnlockMutex(g_mix);
-		RET(bytes < 4 ? DSERR_INVALIDPARAM : DSERR_BADFORMAT, 4);
 	} else {
-		b->data = (Data *)calloc(1, sizeof(Data));
-		b->data->refs = 1;
-		b->data->size = bytes - bytes % b->block;
-		b->data->mem = gheap_alloc(b->data->size, 1);
-		if (b->bits == 8)
-			memset(GUEST_PTR(b->data->mem), 0x80, b->data->size);
+		b->channels = f.channels;
+		b->bits = f.bits;
+		b->rate = b->freq = f.rate;
+		b->block = f.block;
+		b->data = data;
 	}
 	update_gain(b);
-	wr32(ARG(2), b->guest);
 	g_st.made++;
-	SDL_UnlockMutex(g_mix);
+	mix_unlock(dropped);
+	wr32(com, g_vtbl_buf);
+	wr32(com + 4, slot);
+	wr32(ARG(2), com);
 	RET(DS_OK, 4);
 }
 #endif
@@ -886,34 +1008,37 @@ static void DS_GetCaps(Guest *g)
 /* DuplicateSoundBuffer(pDSBufferOriginal, ppDSBufferDuplicate): the same samples, its own cursor */
 static void DS_DuplicateSoundBuffer(Guest *g)
 {
-	wr32(ARG(2), 0);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t op = ARG(1), oi = buf_index(op);
-#endif
-	SDL_LockMutex(g_mix);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t com = gheap_alloc(8, 1), slot = 0;
+
+	wr32(ARG(2), 0);
+	if (!com)
+		RET(DSERR_OUTOFMEMORY, 3);
+	int dropped = mix_lock();
 	Buf *o = buf_at(op, oi);
-#else
-	Buf *o = buf(ARG(1));
-#endif
-	Buf *b = o && !o->primary ? buf_new() : NULL;
+	Buf *b = o && !o->primary && o->data ? buf_take_slot(com, &slot) : NULL;
+
 	if (!b) {
-		SDL_UnlockMutex(g_mix);
+		mix_unlock(dropped);
+		gheap_free(com);
 		RET(DSERR_INVALIDPARAM, 3);
 	}
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
-	Buf *src = o; /* the table does not move */
-#else
-	Buf *src = buf(ARG(1)); /* o is unchanged: the table does not move */
-#endif
-	b->flags = src->flags, b->data = src->data, b->data->refs++;
-	b->channels = src->channels, b->bits = src->bits, b->block = src->block,
-	b->rate = src->rate, b->freq = src->freq;
-	b->volume = src->volume, b->pan = src->pan;
+	b->flags = o->flags;
+	b->data = o->data;
+	b->data->refs++;
+	b->channels = o->channels;
+	b->bits = o->bits;
+	b->block = o->block;
+	b->rate = o->rate;
+	b->freq = o->freq;
+	b->volume = o->volume;
+	b->pan = o->pan;
 	update_gain(b);
-	wr32(ARG(2), b->guest);
 	g_st.dups++;
-	SDL_UnlockMutex(g_mix);
+	mix_unlock(dropped);
+	wr32(com, g_vtbl_buf);
+	wr32(com + 4, slot);
+	wr32(ARG(2), com);
 	RET(DS_OK, 3);
 }
 
@@ -949,85 +1074,144 @@ static int iid_is(uint32_t p, const uint8_t *iid)
 
 static void DSB_QueryInterface(Guest *g)
 {
-	Buf *b = buf(ARG(0));
-	uint32_t out = 0;
-	if (b && (iid_is(ARG(1), IID_IUnknown) ||
-		  iid_is(ARG(1), IID_IDirectSoundBuffer) ||
-		  iid_is(ARG(1), IID_IDirectSoundBuffer8)))
+	uint32_t self = ARG(0), idx = buf_index(self), iid = ARG(1);
+	uint32_t iid0 = iid ? rd32(iid) : 0;
+	int want_buf = iid && (iid_is(iid, IID_IUnknown) ||
+			       iid_is(iid, IID_IDirectSoundBuffer) ||
+			       iid_is(iid, IID_IDirectSoundBuffer8));
+	int want_notify = !want_buf && iid &&
+			  iid_is(iid, IID_IDirectSoundNotify);
+	uint32_t new_notify = 0, out = 0, err = E_NOINTERFACE;
+
+	if (want_notify && idx < MAX_BUFS)
+		new_notify = com_new(g_vtbl_notify, idx);
+	int dropped = mix_lock();
+	Buf *b = buf_at(self, idx);
+
+	if (b && want_buf) {
 		out = b->guest;
-	else if (b && !b->primary && iid_is(ARG(1), IID_IDirectSoundNotify) &&
-		 (b->flags & DSBCAPS_CTRLPOSITIONNOTIFY)) {
-		if (!b->notify_guest)
-			b->notify_guest =
-				com_new(g_vtbl_notify, rd32(b->guest + 4));
+		b->refs++;
+	} else if (b && want_notify && !b->primary &&
+		   (b->flags & DSBCAPS_CTRLPOSITIONNOTIFY)) {
+		if (!b->notify_guest) {
+			if (new_notify) {
+				b->notify_guest = new_notify;
+				new_notify = 0;
+			} else {
+				err = DSERR_OUTOFMEMORY;
+			}
+		}
 		out = b->notify_guest;
+		if (out)
+			b->refs++;
 	}
-	wr32(ARG(2), out);
-	if (!out) {
+	if (!out && err == E_NOINTERFACE) {
 		g_st.qi_missed++;
-		g_st.qi_last = ARG(1) ? rd32(ARG(1)) : 0;
-		RET(E_NOINTERFACE, 3);
+		g_st.qi_last = iid0;
 	}
-	b->refs++;
-	RET(DS_OK, 3);
+	mix_unlock(dropped);
+	if (new_notify)
+		gheap_free(new_notify);
+	wr32(ARG(2), out);
+	RET(out ? DS_OK : err, 3);
 }
 
 static void DSB_AddRef(Guest *g)
 {
-	Buf *b = buf(ARG(0));
-	RET(b ? (uint32_t)++b->refs : 0, 1);
+	uint32_t self = ARG(0), idx = buf_index(self);
+	int dropped = mix_lock();
+	Buf *b = buf_at(self, idx);
+	uint32_t n = 0;
+
+	if (b) {
+		b->refs++;
+		n = (uint32_t)b->refs;
+	}
+	mix_unlock(dropped);
+	RET(n, 1);
 }
 
 static void DSB_Release(Guest *g)
 {
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
-
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_direct)
 		SDL_LockMutex(g_pin);
-#endif
 	SDL_LockMutex(g_mix);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	Buf *b = buf_at(self, idx);
-#else
-	Buf *b = buf(ARG(0));
-#endif
 	uint32_t n = 0;
+
 	if (b && (n = (uint32_t)--b->refs) == 0)
 		buf_free(b);
 	SDL_UnlockMutex(g_mix);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_direct)
 		SDL_UnlockMutex(g_pin);
-#endif
 	RET(n, 1);
+#else
+	Data *free_data = NULL;
+	uint32_t free_mem = 0, free_guest = 0, free_notify = 0;
+	int dropped = mix_lock();
+	Buf *b = buf_at(self, idx);
+	uint32_t n = 0;
+
+	if (b) {
+		b->refs--;
+		n = (uint32_t)b->refs;
+		if (n == 0) {
+			if (b->data && --b->data->refs == 0) {
+				free_data = b->data;
+				free_mem = b->data->mem;
+			}
+			free_guest = b->guest;
+			free_notify = b->notify_guest;
+			memset(b, 0, sizeof(*b));
+			g_st.live--;
+		}
+	}
+	mix_unlock(dropped);
+	if (free_mem)
+		gheap_free(free_mem);
+	free(free_data);
+	if (free_guest)
+		gheap_free(free_guest);
+	if (free_notify)
+		gheap_free(free_notify);
+	RET(n, 1);
+#endif
 }
 
 static void DSB_GetCaps(Guest *g)
 {
-	Buf *b = buf(ARG(0));
-	if (!b)
+	uint32_t self = ARG(0), idx = buf_index(self), p_out = ARG(1);
+	int dropped = mix_lock();
+	Buf *b = buf_at(self, idx);
+	uint32_t flags = 0, size = 0;
+	int ok = b != NULL;
+
+	if (b) {
+		flags = b->flags;
+		size = b->data ? b->data->size : 0;
+	}
+	mix_unlock(dropped);
+	if (!ok)
 		RET(DSERR_INVALIDPARAM, 2);
-	wr32(ARG(1) + 4, b->flags);
-	wr32(ARG(1) + 8, b->data ? b->data->size : 0);
-	wr32(ARG(1) + 12, 0);
-	wr32(ARG(1) + 16, 0);
+	wr32(p_out + 4, flags);
+	wr32(p_out + 8, size);
+	wr32(p_out + 12, 0);
+	wr32(p_out + 16, 0);
 	RET(DS_OK, 2);
 }
 
 /* GetCurrentPosition(pdwCurrentPlayCursor, pdwCurrentWriteCursor) */
 static void DSB_GetCurrentPosition(Guest *g)
 {
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
-#endif
-	SDL_LockMutex(g_mix);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t p_play = ARG(1), p_write = ARG(2);
+	int dropped = mix_lock();
 	Buf *b = buf_at(self, idx);
-#else
-	Buf *b = buf(ARG(0));
-#endif
 	uint32_t play = 0, write = 0;
+	int ok = b != NULL;
+
 	if (b && b->data && b->data->size) {
 		play = cursor_bytes(b);
 		write = play;
@@ -1037,31 +1221,44 @@ static void DSB_GetCurrentPosition(Guest *g)
 			write = (play + lead) % b->data->size;
 		}
 	}
-	SDL_UnlockMutex(g_mix);
-	if (ARG(1))
-		wr32(ARG(1), play);
-	if (ARG(2))
-		wr32(ARG(2), write);
-	RET(b ? DS_OK : DSERR_INVALIDPARAM, 3);
+	mix_unlock(dropped);
+	if (p_play)
+		wr32(p_play, play);
+	if (p_write)
+		wr32(p_write, write);
+	RET(ok ? DS_OK : DSERR_INVALIDPARAM, 3);
 }
 
 /* GetFormat(pwfxFormat, dwSizeAllocated, pdwSizeWritten) */
 static void DSB_GetFormat(Guest *g)
 {
-	Buf *b = buf(ARG(0));
-	if (!b)
+	uint32_t self = ARG(0), idx = buf_index(self);
+	uint32_t w = ARG(1), alloc = ARG(2), p_written = ARG(3);
+	int dropped = mix_lock();
+	Buf *b = buf_at(self, idx);
+	uint16_t channels = 0, block = 0, bits = 0;
+	uint32_t rate = 0;
+	int ok = b != NULL;
+
+	if (b) {
+		channels = b->channels;
+		rate = b->rate;
+		block = b->block;
+		bits = b->bits;
+	}
+	mix_unlock(dropped);
+	if (!ok)
 		RET(DSERR_INVALIDPARAM, 4);
-	if (ARG(3))
-		wr32(ARG(3), 18);
-	if (ARG(1) && ARG(2) >= 16) {
-		uint32_t w = ARG(1);
+	if (p_written)
+		wr32(p_written, 18);
+	if (w && alloc >= 16) {
 		wr16(w, 1);
-		wr16(w + 2, b->channels);
-		wr32(w + 4, b->rate);
-		wr32(w + 8, b->rate * b->block);
-		wr16(w + 12, b->block);
-		wr16(w + 14, b->bits);
-		if (ARG(2) >= 18)
+		wr16(w + 2, channels);
+		wr32(w + 4, rate);
+		wr32(w + 8, rate * block);
+		wr16(w + 12, block);
+		wr16(w + 14, bits);
+		if (alloc >= 18)
 			wr16(w + 16, 0);
 	}
 	RET(DS_OK, 4);
@@ -1069,76 +1266,102 @@ static void DSB_GetFormat(Guest *g)
 
 static void DSB_GetVolume(Guest *g)
 {
-	Buf *b = buf(ARG(0));
-	wr32(ARG(1), b ? (uint32_t)b->volume : 0);
-	RET(b ? DS_OK : DSERR_INVALIDPARAM, 2);
+	uint32_t self = ARG(0), idx = buf_index(self), p_out = ARG(1);
+	int dropped = mix_lock();
+	Buf *b = buf_at(self, idx);
+	uint32_t val = b ? (uint32_t)b->volume : 0;
+	int ok = b != NULL;
+
+	mix_unlock(dropped);
+	wr32(p_out, val);
+	RET(ok ? DS_OK : DSERR_INVALIDPARAM, 2);
 }
 
 static void DSB_GetPan(Guest *g)
 {
-	Buf *b = buf(ARG(0));
-	wr32(ARG(1), b ? (uint32_t)b->pan : 0);
-	RET(b ? DS_OK : DSERR_INVALIDPARAM, 2);
+	uint32_t self = ARG(0), idx = buf_index(self), p_out = ARG(1);
+	int dropped = mix_lock();
+	Buf *b = buf_at(self, idx);
+	uint32_t val = b ? (uint32_t)b->pan : 0;
+	int ok = b != NULL;
+
+	mix_unlock(dropped);
+	wr32(p_out, val);
+	RET(ok ? DS_OK : DSERR_INVALIDPARAM, 2);
 }
 
 static void DSB_GetFrequency(Guest *g)
 {
-	Buf *b = buf(ARG(0));
-	wr32(ARG(1), b ? b->freq : 0);
-	RET(b ? DS_OK : DSERR_INVALIDPARAM, 2);
+	uint32_t self = ARG(0), idx = buf_index(self), p_out = ARG(1);
+	int dropped = mix_lock();
+	Buf *b = buf_at(self, idx);
+	uint32_t val = b ? b->freq : 0;
+	int ok = b != NULL;
+
+	mix_unlock(dropped);
+	wr32(p_out, val);
+	RET(ok ? DS_OK : DSERR_INVALIDPARAM, 2);
 }
 
 static void DSB_GetStatus(Guest *g)
 {
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
-	uint32_t self = ARG(0), idx = buf_index(self);
-#endif
-	SDL_LockMutex(g_mix);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t self = ARG(0), idx = buf_index(self), p_out = ARG(1);
+	int dropped = mix_lock();
 	Buf *b = buf_at(self, idx);
-#else
-	Buf *b = buf(ARG(0));
-#endif
 	uint32_t s = b && b->playing ?
 			     DSBSTATUS_PLAYING |
 				     (b->looping ? DSBSTATUS_LOOPING : 0) :
 			     0;
-	SDL_UnlockMutex(g_mix);
-	wr32(ARG(1), s);
-	RET(b ? DS_OK : DSERR_INVALIDPARAM, 2);
+	int ok = b != NULL;
+
+	mix_unlock(dropped);
+	wr32(p_out, s);
+	RET(ok ? DS_OK : DSERR_INVALIDPARAM, 2);
 }
 
 /* Lock(dwOffset, dwBytes, ppvAudioPtr1, pdwAudioBytes1, ppvAudioPtr2, pdwAudioBytes2, dwFlags) */
 static void DSB_Lock(Guest *g)
 {
-	Buf *b = buf(ARG(0));
-	if (!b || b->primary || !b->data) {
+	uint32_t self = ARG(0), idx = buf_index(self);
+	uint32_t off = ARG(1), n = ARG(2), flags = ARG(7);
+	uint32_t p_ptr1 = ARG(3), p_n1 = ARG(4), p_ptr2 = ARG(5), p_n2 = ARG(6);
+	uint32_t err = DS_OK, mem = 0, first = 0, second = 0;
+	int dropped = mix_lock();
+	Buf *b = buf_at(self, idx);
+
+	if (!b || b->primary || !b->data || !b->data->size) {
 		g_st.lock_failed++;
-		RET(DSERR_INVALIDCALL, 8);
+		err = DSERR_INVALIDCALL;
+	} else {
+		uint32_t size = b->data->size;
+
+		if (flags & DSBLOCK_FROMWRITECURSOR) {
+			off = cursor_bytes(b);
+			if (b->playing)
+				off = (off + (b->freq * WRITE_LEAD_MS / 1000) *
+						     b->block) %
+				      size;
+		}
+		if (flags & DSBLOCK_ENTIREBUFFER)
+			n = size;
+		if (off >= size || n > size || !n) {
+			g_st.lock_failed++;
+			err = DSERR_INVALIDPARAM;
+		} else {
+			mem = b->data->mem;
+			first = n < size - off ? n : size - off;
+			second = n - first;
+		}
 	}
-	uint32_t size = b->data->size, off = ARG(1), n = ARG(2), flags = ARG(7);
-	if (flags & DSBLOCK_FROMWRITECURSOR) {
-		SDL_LockMutex(g_mix);
-		off = cursor_bytes(b);
-		if (b->playing)
-			off = (off +
-			       (b->freq * WRITE_LEAD_MS / 1000) * b->block) %
-			      size;
-		SDL_UnlockMutex(g_mix);
-	}
-	if (flags & DSBLOCK_ENTIREBUFFER)
-		n = size;
-	if (off >= size || n > size || !n) {
-		g_st.lock_failed++;
-		RET(DSERR_INVALIDPARAM, 8);
-	}
-	uint32_t first = n < size - off ? n : size - off;
-	wr32(ARG(3), b->data->mem + off);
-	wr32(ARG(4), first);
-	if (ARG(5))
-		wr32(ARG(5), n > first ? b->data->mem : 0);
-	if (ARG(6))
-		wr32(ARG(6), n - first);
+	mix_unlock(dropped);
+	if (err != DS_OK)
+		RET(err, 8);
+	wr32(p_ptr1, mem + off);
+	wr32(p_n1, first);
+	if (p_ptr2)
+		wr32(p_ptr2, second ? mem : 0);
+	if (p_n2)
+		wr32(p_n2, second);
 	RET(DS_OK, 8);
 }
 
@@ -1194,58 +1417,64 @@ static void play_direct(Guest *g, uint32_t self, uint32_t idx, uint32_t flags)
 #endif
 static void DSB_Play(Guest *g)
 {
+	uint32_t self = ARG(0), idx = buf_index(self), flags = ARG(3);
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
-	uint32_t self = ARG(0), idx = buf_index(self);
-
 	if (g_direct) {
-		play_direct(g, self, idx, ARG(3));
+		play_direct(g, self, idx, flags);
 		return;
 	}
 #endif
-	SDL_LockMutex(g_mix);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	int dropped = mix_lock();
 	Buf *b = buf_at(self, idx);
-#else
-	Buf *b = buf(ARG(0));
-#endif
+	int ok = b != NULL;
+
 	if (b) {
 		b->playing = 1;
-		b->looping = (ARG(3) & DSBPLAY_LOOPING) != 0;
+		b->looping = (flags & DSBPLAY_LOOPING) != 0;
 		g_st.plays++;
 	}
-	SDL_UnlockMutex(g_mix);
-	RET(b ? DS_OK : DSERR_INVALIDPARAM, 4);
+	mix_unlock(dropped);
+	RET(ok ? DS_OK : DSERR_INVALIDPARAM, 4);
 }
 
 static void DSB_SetCurrentPosition(Guest *g)
 {
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
-	uint32_t self = ARG(0), idx = buf_index(self);
-#endif
-	SDL_LockMutex(g_mix);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	uint32_t self = ARG(0), idx = buf_index(self), pos = ARG(1);
+	int dropped = mix_lock();
 	Buf *b = buf_at(self, idx);
-#else
-	Buf *b = buf(ARG(0));
-#endif
-	if (b && b->data && ARG(1) < b->data->size)
-		b->pos = (uint64_t)(ARG(1) / b->block) << 32;
-	SDL_UnlockMutex(g_mix);
-	RET(b ? DS_OK : DSERR_INVALIDPARAM, 2);
+	int ok = b != NULL;
+
+	if (b && b->data && pos < b->data->size)
+		b->pos = (uint64_t)(pos / b->block) << 32;
+	mix_unlock(dropped);
+	RET(ok ? DS_OK : DSERR_INVALIDPARAM, 2);
 }
 
 /* the primary buffer's format is the output's business, not ours: accepted and remembered */
 static void DSB_SetFormat(Guest *g)
 {
-	Buf *b = buf(ARG(0));
-	if (!b || !b->primary)
-		RET(DSERR_INVALIDCALL, 2);
-	Buf tmp = *b;
-	if (!read_format(ARG(1), &tmp))
-		RET(DSERR_BADFORMAT, 2);
-	b->channels = tmp.channels, b->bits = tmp.bits,
-	b->rate = b->freq = tmp.rate, b->block = tmp.block;
-	RET(DS_OK, 2);
+	uint32_t self = ARG(0), idx = buf_index(self);
+	Buf tmp;
+	int good;
+
+	memset(&tmp, 0, sizeof(tmp));
+	good = read_format(ARG(1), &tmp);
+	int dropped = mix_lock();
+	Buf *b = buf_at(self, idx);
+	uint32_t err = DS_OK;
+
+	if (!b || !b->primary) {
+		err = DSERR_INVALIDCALL;
+	} else if (!good) {
+		err = DSERR_BADFORMAT;
+	} else {
+		b->channels = tmp.channels;
+		b->bits = tmp.bits;
+		b->rate = b->freq = tmp.rate;
+		b->block = tmp.block;
+	}
+	mix_unlock(dropped);
+	RET(err, 2);
 }
 
 static void DSB_SetVolume(Guest *g)
@@ -1253,23 +1482,19 @@ static void DSB_SetVolume(Guest *g)
 	int32_t v = (int32_t)ARG(1);
 	if (v > 0 || v < -10000)
 		RET(DSERR_INVALIDPARAM, 2);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
-#endif
-	SDL_LockMutex(g_mix);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	int dropped = mix_lock();
 	Buf *b = buf_at(self, idx);
-#else
-	Buf *b = buf(ARG(0));
-#endif
+	int ok = b != NULL;
+
 	if (b) {
 		b->volume = v;
 		update_gain(b);
 		if (b->primary)
 			g_master = db_gain(v);
 	}
-	SDL_UnlockMutex(g_mix);
-	RET(b ? DS_OK : DSERR_INVALIDPARAM, 2);
+	mix_unlock(dropped);
+	RET(ok ? DS_OK : DSERR_INVALIDPARAM, 2);
 }
 
 static void DSB_SetPan(Guest *g)
@@ -1277,21 +1502,17 @@ static void DSB_SetPan(Guest *g)
 	int32_t p = (int32_t)ARG(1);
 	if (p > 10000 || p < -10000)
 		RET(DSERR_INVALIDPARAM, 2);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
-#endif
-	SDL_LockMutex(g_mix);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	int dropped = mix_lock();
 	Buf *b = buf_at(self, idx);
-#else
-	Buf *b = buf(ARG(0));
-#endif
+	int ok = b != NULL;
+
 	if (b) {
 		b->pan = p;
 		update_gain(b);
 	}
-	SDL_UnlockMutex(g_mix);
-	RET(b ? DS_OK : DSERR_INVALIDPARAM, 2);
+	mix_unlock(dropped);
+	RET(ok ? DS_OK : DSERR_INVALIDPARAM, 2);
 }
 
 static void DSB_SetFrequency(Guest *g)
@@ -1299,32 +1520,24 @@ static void DSB_SetFrequency(Guest *g)
 	uint32_t f = ARG(1);
 	if (f && (f < 100 || f > 200000))
 		RET(DSERR_INVALIDPARAM, 2);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
-#endif
-	SDL_LockMutex(g_mix);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	int dropped = mix_lock();
 	Buf *b = buf_at(self, idx);
-#else
-	Buf *b = buf(ARG(0));
-#endif
+	int ok = b != NULL;
+
 	if (b && !b->primary)
 		b->freq = f ? f : b->rate; /* DSBFREQUENCY_ORIGINAL */
-	SDL_UnlockMutex(g_mix);
-	RET(b ? DS_OK : DSERR_INVALIDPARAM, 2);
+	mix_unlock(dropped);
+	RET(ok ? DS_OK : DSERR_INVALIDPARAM, 2);
 }
 
 static void DSB_Stop(Guest *g)
 {
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
-#endif
-	SDL_LockMutex(g_mix);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	int dropped = mix_lock();
 	Buf *b = buf_at(self, idx);
-#else
-	Buf *b = buf(ARG(0));
-#endif
+	int ok = b != NULL;
+
 	if (b && b->playing) {
 		b->playing = 0;
 		notify_stop(b);
@@ -1333,13 +1546,18 @@ static void DSB_Stop(Guest *g)
 		g_sweep = 1;
 #endif
 	}
-	SDL_UnlockMutex(g_mix);
-	RET(b ? DS_OK : DSERR_INVALIDPARAM, 1);
+	mix_unlock(dropped);
+	RET(ok ? DS_OK : DSERR_INVALIDPARAM, 1);
 }
 
 static void DSB_Unlock(Guest *g)
 {
-	RET(buf(ARG(0)) ? DS_OK : DSERR_INVALIDPARAM, 5);
+	uint32_t self = ARG(0), idx = buf_index(self);
+	int dropped = mix_lock();
+	int ok = buf_at(self, idx) != NULL;
+
+	mix_unlock(dropped);
+	RET(ok ? DS_OK : DSERR_INVALIDPARAM, 5);
 }
 static void DSB_Restore(Guest *g)
 {
@@ -1350,9 +1568,8 @@ static void DSB_Restore(Guest *g)
 /* SetNotificationPositions(dwPositionNotifies, pcPositionNotifies): DSBPOSITIONNOTIFY {offset, event} */
 static void DSN_SetNotificationPositions(Guest *g)
 {
-	uint32_t n = ARG(1), p = ARG(2);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	uint32_t self = ARG(0), idx = buf_index(self);
+	uint32_t n = ARG(1), p = ARG(2);
 	/* Read before g_mix. */
 	uint32_t off[MAX_NOTIFY], ev[MAX_NOTIFY];
 
@@ -1360,18 +1577,16 @@ static void DSN_SetNotificationPositions(Guest *g)
 		off[i] = rd32(p + 8 * i);
 		ev[i] = rd32(p + 8 * i + 4);
 	}
-#endif
-	SDL_LockMutex(g_mix);
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+	int dropped = mix_lock();
 	Buf *b = buf_at(self, idx);
-#else
-	Buf *b = buf(ARG(0));
-#endif
-	if (!b || b->playing || n > MAX_NOTIFY) {
+
+	if (!b || b->playing || n > MAX_NOTIFY || (n && !p)) {
+		uint32_t err = b && b->playing ? DSERR_INVALIDCALL :
+						 DSERR_INVALIDPARAM;
+
 		g_st.notify_refused++;
-		SDL_UnlockMutex(g_mix);
-		RET(b && b->playing ? DSERR_INVALIDCALL : DSERR_INVALIDPARAM,
-		    3);
+		mix_unlock(dropped);
+		RET(err, 3);
 	}
 	b->nnotify = n;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
@@ -1383,11 +1598,11 @@ static void DSN_SetNotificationPositions(Guest *g)
 	}
 #else
 	for (uint32_t i = 0; i < n; ++i) {
-		b->notify_off[i] = rd32(p + 8 * i);
-		b->notify_ev[i] = rd32(p + 8 * i + 4);
+		b->notify_off[i] = off[i];
+		b->notify_ev[i] = ev[i];
 	}
 #endif
-	SDL_UnlockMutex(g_mix);
+	mix_unlock(dropped);
 	RET(DS_OK, 3);
 }
 
@@ -1516,9 +1731,10 @@ unsigned int dsound_missed(void)
 #endif
 void dsound_stats(DsStats *out)
 {
-	SDL_LockMutex(g_mix);
+	int dropped = mix_lock();
+
 	*out = g_st;
-	SDL_UnlockMutex(g_mix);
+	mix_unlock(dropped);
 }
 
 void dsound_report(void)

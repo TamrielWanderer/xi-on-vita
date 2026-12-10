@@ -834,7 +834,11 @@ static void emit_fog_factor(Sb *b, const char *dst, int mode, const char *dist)
 	case 3:
 		sb_printf(
 			b,
-			"  %s = saturate((u.params.w - %s) / (u.params.w - u.params.z));\n",
+			"  {\n    float fog_span = u.params.w - u.params.z;\n"
+			"    if (abs(fog_span) < 1e-6) {\n"
+			"      fog_span = 1e-6;\n"
+			"    }\n"
+			"    %s = saturate((u.params.w - %s) / fog_span);\n  }\n",
 			dst, dist);
 		break;
 	default:
@@ -869,10 +873,16 @@ static void emit_lighting(Sb *b, const GfxVsKey *k, int pixel, int which)
 		sb_printf(
 			b,
 			"  float3 amb = u.ambient.rgb, dif = float3(0), spc = float3(0);\n");
-	if (k->specular)
-		sb_printf(b, "  float3 V = %s;\n",
-			  k->localviewer ? "normalize(-pe)" :
-					   "float3(0, 0, -1)");
+	if (k->specular) {
+		if (k->localviewer)
+			sb_printf(
+				b,
+				"  float vl = length(pe);\n"
+				"  float3 V = float3(0, 0, -1);\n"
+				"  if (vl > 1e-20) {\n    V = -pe / vl;\n  }\n");
+		else
+			sb_printf(b, "  float3 V = float3(0, 0, -1);\n");
+	}
 	for (int i = 0; i < k->nlights; ++i) {
 		int t = k->light_type[i];
 		if ((which == 1 && t != 3) || (which == 2 && t == 3))
@@ -926,9 +936,20 @@ static void emit_lighting(Sb *b, const GfxVsKey *k, int pixel, int which)
 			b,
 			"    amb += L.ambient.rgb * a;\n    float ndl = max(dot(N, l), 0.0);\n    dif += L.diffuse.rgb * (ndl * a);\n");
 		if (k->specular)
-			sb_printf(
-				b,
-				"    if (ndl > 0.0) spc += L.specular.rgb * (pow(max(dot(N, normalize(V + l)), 0.0), u.params.x) * a);\n");
+			sb_printf(b,
+				  "    if (ndl > 0.0) {\n"
+				  "      float3 hv = V + l;\n"
+				  "      float hl = length(hv);\n"
+				  "      float ndh = 0.0;\n"
+				  "      if (hl > 1e-20) {\n"
+				  "        ndh = max(dot(N, hv / hl), 0.0);\n"
+				  "      }\n"
+				  "      float sp = 0.0;\n"
+				  "      if (ndh > 0.0) {\n"
+				  "        sp = pow(ndh, u.params.x);\n"
+				  "      }\n"
+				  "      spc += L.specular.rgb * (sp * a);\n"
+				  "    }\n");
 		sb_printf(b, "  }\n");
 	}
 	if (which == 1)
@@ -1362,8 +1383,8 @@ static void emit_ff_fs(Sb *b, const GfxFsKey *k, const GfxVsKey *vk)
 		} else
 			snprintf(coord, sizeof coord, "in.t%d.xyz", i);
 		gfx_msl_sample(smp, sizeof smp, b, (unsigned)i, coord);
-		/* distance-field glyphs: MSL only (gfx_sdf_supported) */
-		if (s->tex >= 3 && !GLSL(b))
+		/* distance-field glyphs (gfx_sdf_supported) */
+		if (s->tex >= 3 && !WGSL(b))
 			emit_sdf_sample(b, smp, s->tex == 4);
 		else if (s->tex)
 			sb_printf(b, "  tex = %s;\n", smp);
@@ -1689,11 +1710,18 @@ static char *glsl_generate(int dialect, const GfxVsKey *vk, const GfxFsKey *fk,
 			   const uint32_t *vs_tokens, const uint32_t *ps_tokens)
 {
 	Sb b = { 0 };
+	uint32_t smask = 0;
+
 	b.glsl = dialect;
 	sb_printf(&b, "%s", GLSL_PRELUDE);
 	emit_vout(&b, vk);
 	sb_printf(&b, "#ifdef GFX_VS\n");
+	for (int r = 0; r < GFX_NREGS; ++r)
+		if (vk->el[r].used)
+			smask |= 1u << vk->el[r].stream;
 	for (int s = 0; s < GFX_NSTREAMS; ++s) {
+		if (dialect == 1 && !(smask & (1u << s)))
+			continue;
 		if (dialect >=
 		    3) /* GL and deko3d: texture buffers (texel loads; Ryubing has no generic loads, which Mesa makes of storage buffers) */
 			sb_printf(

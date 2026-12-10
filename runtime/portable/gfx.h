@@ -15,6 +15,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <string.h>
 
 typedef struct GfxTex GfxTex;
 typedef struct GfxBuf GfxBuf;
@@ -326,6 +327,12 @@ typedef struct GfxDraw {
      * each content of them a number of its own, 0 for one not known; the queue then compares and copies a block
      * only when its version isn't the one the render thread already has */
 	uint32_t u_ver[GFX_NUV];
+	/*
+	 * Monotonic generations from the D3D8 front end (0 when unversioned).
+	 * u_gen bumps on any GfxU change; pipe_gen bumps on vs, fs, or pipe.
+	 */
+	uint64_t u_gen;
+	uint64_t pipe_gen;
 	GfxU u;
 	GfxTex *tex[8];
 	GfxSampler samp[8];
@@ -379,6 +386,10 @@ uint64_t gfx_window_flags(void);
 int gfx_init(void *sdl_window, int vsync);
 /* A window of this many pixels: the back buffer's new size after Reset. */
 void gfx_resize(uint32_t w, uint32_t h);
+#if defined(XI_GFX_VULKAN)
+/* Tears down the swapchain and surface before SDL destroys the window. */
+void gfx_vk_detach_window(void *sdl_window);
+#endif
 
 /* A vertex or index buffer the game fills once and draws many times: kept on the GPU, uploaded
  * whole when it changes (into a fresh buffer when the GPU may still read the old contents). */
@@ -466,6 +477,10 @@ void gfx_fx_set(const char *key, float v);
  * unknown key.
  */
 float gfx_fx_get(const char *key);
+/* World pixels across over window pixels (render_scale, 0.33 to 2). */
+float gfx_render_scale(void);
+/* A back end's own default for key, unless the environment or fx file has it */
+void gfx_fx_default(const char *key, float v);
 /* The scene effects' last frames (what the shadows were drawn from), one line each, to a file. */
 void gfx_trace_dump(const char *path);
 /* The local player's place in the world (world units, as the game's entity holds it), for effects
@@ -681,6 +696,7 @@ typedef struct GfxShadowCascade {
 	float texel; /* world units a texel */
 	float depth; /* world units over z 0..1 */
 	uint32_t valid; /* drawn at least once */
+	float sdir[4]; /* the light it was drawn from; w 0: the frame's sdir */
 } GfxShadowCascade;
 typedef struct GfxShadowFrame {
 	uint32_t size; /* texels across each map */
@@ -694,6 +710,13 @@ typedef struct GfxShadowFrame {
 	float soft_tan; /* contact-hardening soft shadows: tan of the light's angular radius (0: off, the fixed filter) */
 	GfxShadowCascade c[GFX_SHADOW_CASCADES];
 	int32_t redraw; /* the zone's layer of this cascade drawn again from the items below; -1 none */
+	/*
+	 * With gfx_shadow_multi: every cascade drawn again (redraw is the
+	 * lowest), each from its own run of the items, item_at[c] on for
+	 * item_n[c]. 0 or one bit: redraw alone, from all the items.
+	 */
+	uint32_t redraw_mask;
+	uint32_t item_at[GFX_SHADOW_CASCADES], item_n[GFX_SHADOW_CASCADES];
 	const float
 		*world; /* 16 floats an instance (the items' inst indexes it) */
 	uint32_t nworld;
@@ -704,6 +727,20 @@ typedef struct GfxShadowFrame {
 } GfxShadowFrame;
 /* Before the batch's gfx_world_draw: the shadows' layers drawn as the frame says; f NULL or dir.w 0 ends them. */
 void gfx_shadow_begin(const GfxShadowFrame *f);
+/*
+ * The back end draws several cascades in one gfx_shadow_begin (redraw_mask).
+ * Set by it at start.
+ */
+extern int gfx_shadow_multi;
+
+/*
+ * FFXI_FRAME_DUMP (Metal): one frame in gfx_dump_every is dumped (0 off).
+ * Frames written and dropped (the writers fell behind) so far.
+ * gfx_dump_flush waits up to ms for the queue to empty; NULL when off.
+ */
+extern int gfx_dump_every;
+extern uint64_t gfx_dump_written, gfx_dump_dropped;
+extern void (*gfx_dump_flush)(int ms);
 
 /* The scene renderer's bounce light (host/scene.c, the scene_gi setting; gfx_gi_metal.inc): a grid of light probes
  * round the camera, traced against the zone's static geometry. gfx_gi_zone gives the zone once it is loaded (NULL
@@ -802,9 +839,30 @@ extern int gfx_profiling;
  * shown_ns, which is on rt_monotonic_ns's clock.
  */
 #define GFX_TRACE_RING 16
+/*
+ * One frame's GPU time, written by the back end when the frame finished
+ * on the GPU, from another thread. seq is its serial + 1 once whole, 0
+ * while it is written: read seq, the rest, then seq again.
+ */
+#define GFX_TRACE_GPU 4
+#define GFX_TRACE_PASSES 40
+struct gfx_trace_gpu {
+	uint32_t seq;
+	uint32_t untagged; /* passes with no timestamps */
+	uint32_t dropped; /* timed passes past the sample buffer */
+	uint64_t busy_ns; /* the frame's command buffers' GPU time, once */
+	uint64_t overlap_ns; /* what a plain sum would have counted twice */
+	uint64_t span_ns; /* from the first one's start to the last one's end */
+	uint64_t own_ns; /* of busy_ns, buffers committed apart (shadows, GI) */
+	uint64_t gap_ns; /* of busy_ns, the time inside no timed pass */
+	float luma; /* the lit world's mean luminance before the veil, or NAN */
+	uint64_t pass_ns[GFX_TRACE_PASSES]; /* by GFX_PASS_*, when timed */
+	uint64_t sh_ns[GFX_SHADOW_CASCADES]; /* shadow zone, by cascade */
+};
 struct gfx_trace {
 	uint64_t gpu_wait_ns; /* waiting for the GPU to free a frame */
 	uint64_t acquire_ns; /* waiting for a window image (drawable) */
+	uint32_t presented; /* window images asked for (bench: 0 offscreen) */
 	uint64_t present_ns; /* submitting and presenting the frame */
 	uint64_t queue_ns; /* the game's thread waiting for the render thread */
 	/* frames the display showed, where the system says when */
@@ -816,9 +874,215 @@ struct gfx_trace {
 	/* textures the game made, and time spent making and filling them */
 	uint32_t tex_made;
 	uint64_t tex_ns;
+	/*
+	 * Set by the host while it traces: gfx_cpu_enter and gfx_cpu_leave
+	 * call it on the game's thread (part GFX_CPU_*, enter 1 or 0).
+	 */
+	void (*scope)(int part, int enter);
+	/*
+	 * The scene renderer's light this frame, from host/scene.c and the
+	 * bounce light's back end. NAN when not known; the trace resets them
+	 * after each row.
+	 */
+	struct {
+		float gi_cold, gi_young; /* probes in the grid's inner half */
+		float sh_invalid; /* sun cascades not valid */
+		float sh_redraw; /* mask of cascades drawn */
+		float veil; /* 0 black to 1 clear */
+		float sun_step, sun_lag, game_step; /* degrees */
+		float amb_step; /* largest change of a colour channel, 0-1 */
+		float sky_hour; /* the emulation's clock (sky_clock_scale) */
+		float sun_fade; /* the main light's strength as it swaps */
+		/* scene AO made this frame; bound for the zone (1 or 0) */
+		float ao_ran, ao_bound;
+	} scene;
+	/* the game's thread's work, counted as it happens */
+	uint32_t draws, passes, splits, cmdbufs, blits, syncs;
+	uint64_t up_bytes;
+	/* frames the back end ended; the next one's serial */
+	uint32_t serial;
+	/* the GPU's finished frames, frame n at n % GFX_TRACE_GPU */
+	struct gfx_trace_gpu gpu[GFX_TRACE_GPU];
+	/* what the back end draws with, for the trace's header */
+	char gpu_name[64];
+	uint32_t world_w, world_h, out_w, out_h;
+	/* the size the world is drawn at, and its scaler (0, NULL: none) */
+	uint32_t drawn_w, drawn_h;
+	const char *scaler;
+	int pass_timed; /* the passes carry timestamps (gfx_pass_timing) */
+	const char *const *pass_names; /* GFX_PASS_*'s, npasses of them */
+	int npasses;
+	const char *fx; /* the fx settings off their defaults, "key=v ..." */
 };
 extern int gfx_tracing;
 extern struct gfx_trace gfx_trace;
+
+/*
+ * A frame trace splits the game's thread's time into these parts. Each
+ * moment counts to the innermost part open then, so the parts add up to
+ * the frame. GFX_CPU_CODE is what is left: the game's own code.
+ */
+enum {
+	GFX_CPU_CODE,
+	GFX_CPU_API, /* the host's Windows calls, d3d8's aside */
+	GFX_CPU_D3D, /* d3d8: the game's draws and state into back-end work */
+	GFX_CPU_TEX, /* making and filling the game's textures */
+	GFX_CPU_ENCODE, /* the back end recording the game's own draws */
+	GFX_CPU_SCENE, /* the scene renderer (host/scene.c) */
+	GFX_CPU_WORLD, /* the back end recording the scene renderer's draws */
+	GFX_CPU_FX, /* the back end recording the effects (gfx_scene_done) */
+	GFX_CPU_HOOK, /* the host's per-frame work, the next three aside */
+	GFX_CPU_HOOK_SCENE,
+	GFX_CPU_HOOK_MODERN,
+	GFX_CPU_HOOK_ADDONS,
+	GFX_CPU_PACE, /* the frame limiter's sleeps and the game's own */
+	GFX_CPU_GPU_WAIT, /* waiting for the GPU to free a frame */
+	GFX_CPU_SYNC, /* waiting for the GPU in the middle of a frame */
+	GFX_CPU_ACQUIRE, /* waiting for a window image */
+	GFX_CPU_PRESENT, /* the back end's present, the waits aside */
+	GFX_CPU_TRACE, /* the frame trace's own work */
+	GFX_NCPU,
+	/* not a part: the game's first BeginScene of the frame */
+	GFX_CPU_MARK_SCENE = -1,
+};
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#define GFX_SHOWN_ADD(p) ((uint32_t)_InterlockedExchangeAdd((long *)(p), 1))
+#define GFX_SHOWN_SET(p, v) ((void)_InterlockedExchange((long *)(p), (long)(v)))
+#define GFX_SHOWN_GET(p) ((uint32_t)_InterlockedOr((long *)(p), 0))
+#define GFX_TRACE_LOAD32(p) ((uint32_t)_InterlockedOr((long *)(p), 0))
+#define GFX_TRACE_STORE32(p, v) \
+	((void)_InterlockedExchange((long *)(p), (long)(v)))
+#define GFX_TRACE_ADD32(p, v) \
+	((void)_InterlockedExchangeAdd((long *)(p), (long)(v)))
+#if defined(_M_X64) || defined(_M_ARM64)
+#define GFX_TRACE_LOAD64(p) ((uint64_t)_InterlockedOr64((long long *)(p), 0))
+#define GFX_TRACE_STORE64(p, v) \
+	((void)_InterlockedExchange64((long long *)(p), (long long)(v)))
+#define GFX_TRACE_ADD64(p, v) \
+	((void)_InterlockedExchangeAdd64((long long *)(p), (long long)(v)))
+#else
+#define GFX_TRACE_LOAD64(p) (*(p))
+#define GFX_TRACE_STORE64(p, v) (*(p) = (v))
+#define GFX_TRACE_ADD64(p, v) (*(p) += (v))
+#endif
+#define GFX_TRACE_LOAD_PTR(p) (*(p))
+#define GFX_TRACE_STORE_PTR(p, v) ((void)(*(p) = (v)))
+#else
+#define GFX_SHOWN_ADD(p) __atomic_fetch_add((p), 1u, __ATOMIC_SEQ_CST)
+#define GFX_SHOWN_SET(p, v) __atomic_store_n((p), (v), __ATOMIC_SEQ_CST)
+#define GFX_SHOWN_GET(p) __atomic_load_n((p), __ATOMIC_SEQ_CST)
+#define GFX_TRACE_LOAD32(p) __atomic_load_n((p), __ATOMIC_RELAXED)
+#define GFX_TRACE_STORE32(p, v) __atomic_store_n((p), (v), __ATOMIC_RELAXED)
+#define GFX_TRACE_ADD32(p, v) \
+	((void)__atomic_fetch_add((p), (v), __ATOMIC_RELAXED))
+#if defined(__x86_64__) || defined(__aarch64__) || \
+	defined(__GCC_HAVE_SYNC_COMPARE_AND_SWAP_8)
+#define GFX_TRACE_LOAD64(p) __atomic_load_n((p), __ATOMIC_RELAXED)
+#define GFX_TRACE_STORE64(p, v) __atomic_store_n((p), (v), __ATOMIC_RELAXED)
+#define GFX_TRACE_ADD64(p, v) \
+	((void)__atomic_fetch_add((p), (v), __ATOMIC_RELAXED))
+#else
+#define GFX_TRACE_LOAD64(p) (*(p))
+#define GFX_TRACE_STORE64(p, v) (*(p) = (v))
+#define GFX_TRACE_ADD64(p, v) (*(p) += (v))
+#endif
+#define GFX_TRACE_LOAD_PTR(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define GFX_TRACE_STORE_PTR(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
+#endif
+
+static inline uint32_t gfx_f32_bits(float v)
+{
+	uint32_t b;
+
+	memcpy(&b, &v, sizeof(b));
+	return b;
+}
+
+static inline float gfx_bits_f32(uint32_t b)
+{
+	float v;
+
+	memcpy(&v, &b, sizeof(v));
+	return v;
+}
+
+static inline int gfx_bits_isnan(uint32_t b)
+{
+	return (b & 0x7f800000u) == 0x7f800000u && (b & 0x007fffffu) != 0;
+}
+
+static inline void gfx_trace_f32_set(float *p, float v)
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+	_InterlockedExchange((long *)p, (long)gfx_f32_bits(v));
+#else
+	__atomic_store(p, &v, __ATOMIC_RELAXED);
+#endif
+}
+
+static inline float gfx_trace_f32_take(float *p)
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+	uint32_t old = (uint32_t)_InterlockedExchange((long *)p, 0x7fc00000L);
+
+	return gfx_bits_f32(old);
+#else
+	float nan_v = gfx_bits_f32(0x7fc00000u);
+	float old;
+
+	__atomic_exchange(p, &nan_v, &old, __ATOMIC_ACQ_REL);
+	return old;
+#endif
+}
+
+static inline void gfx_trace_f32_set_if_nan(float *p, float v)
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+	uint32_t want = gfx_f32_bits(v);
+
+	for (;;) {
+		uint32_t cur = (uint32_t)_InterlockedOr((long *)p, 0);
+
+		if (!gfx_bits_isnan(cur))
+			return;
+		if ((uint32_t)_InterlockedCompareExchange((long *)p, (long)want,
+							  (long)cur) == cur)
+			return;
+	}
+#else
+	float cur;
+
+	__atomic_load(p, &cur, __ATOMIC_RELAXED);
+	while (gfx_bits_isnan(gfx_f32_bits(cur))) {
+		if (__atomic_compare_exchange(p, &cur, &v, 0, __ATOMIC_ACQ_REL,
+					      __ATOMIC_RELAXED))
+			return;
+	}
+#endif
+}
+
+/* The pointer is read once: another thread can clear it at any time. */
+static inline void gfx_cpu_enter(int part)
+{
+	if (!GFX_TRACE_LOAD32(&gfx_tracing))
+		return;
+	void (*scope)(int p, int enter) = GFX_TRACE_LOAD_PTR(&gfx_trace.scope);
+
+	if (scope)
+		scope(part, 1);
+}
+
+static inline void gfx_cpu_leave(int part)
+{
+	if (!GFX_TRACE_LOAD32(&gfx_tracing))
+		return;
+	void (*scope)(int p, int enter) = GFX_TRACE_LOAD_PTR(&gfx_trace.scope);
+
+	if (scope)
+		scope(part, 0);
+}
 /*
  * Frame pacing against the display (host/pace.h, host/frame.c).
  *
@@ -836,17 +1100,6 @@ extern struct gfx_trace gfx_trace;
 extern uint32_t gfx_present_tag;
 extern uint64_t gfx_present_at_ns;
 extern int gfx_present_holds;
-
-#if defined(_MSC_VER) && !defined(__clang__)
-#include <intrin.h>
-#define GFX_SHOWN_ADD(p) ((uint32_t)_InterlockedExchangeAdd((long *)(p), 1))
-#define GFX_SHOWN_SET(p, v) ((void)_InterlockedExchange((long *)(p), (long)(v)))
-#define GFX_SHOWN_GET(p) ((uint32_t)_InterlockedOr((long *)(p), 0))
-#else
-#define GFX_SHOWN_ADD(p) __atomic_fetch_add((p), 1u, __ATOMIC_SEQ_CST)
-#define GFX_SHOWN_SET(p, v) __atomic_store_n((p), (v), __ATOMIC_SEQ_CST)
-#define GFX_SHOWN_GET(p) __atomic_load_n((p), __ATOMIC_SEQ_CST)
-#endif
 
 /* The last reports, number n at n % GFX_SHOWN_RING. */
 #define GFX_SHOWN_RING 32
@@ -911,10 +1164,12 @@ static inline int gfx_shown_take(uint32_t *next, struct gfx_shown *out)
 /* A frame went up on the display at ns, refresh number vblank (0 unknown). */
 static inline void gfx_trace_shown(uint64_t ns, uint32_t vblank)
 {
-	gfx_trace.shown_at[(gfx_trace.shown + 1) % GFX_TRACE_RING] = ns;
-	gfx_trace.shown_ns = ns;
-	gfx_trace.vblank = vblank;
-	gfx_trace.shown++;
+	uint32_t next = GFX_SHOWN_GET(&gfx_trace.shown) + 1;
+
+	GFX_TRACE_STORE64(&gfx_trace.shown_at[next % GFX_TRACE_RING], ns);
+	GFX_TRACE_STORE64(&gfx_trace.shown_ns, ns);
+	GFX_TRACE_STORE32(&gfx_trace.vblank, vblank);
+	GFX_SHOWN_SET(&gfx_trace.shown, next);
 }
 /*
  * GPU time per scene-effects pass (sun maps, linz/zmip, ao, blur, temporal, gi,

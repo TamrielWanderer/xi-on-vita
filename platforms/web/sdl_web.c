@@ -421,6 +421,7 @@ EMSCRIPTEN_KEEPALIVE void web_key(int scancode, int down, int repeat)
 	e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
 	e.key.windowID = WINDOW_ID;
 	e.key.scancode = (SDL_Scancode)scancode;
+	e.key.mod = SDL_GetModState();
 	e.key.down = down != 0;
 	e.key.repeat = repeat != 0;
 	push(&e);
@@ -519,6 +520,8 @@ SDL_Keymod SDL_GetModState(void)
 			m |= SDL_KMOD_SHIFT;
 		if (k[SDL_SCANCODE_LALT] || k[SDL_SCANCODE_RALT])
 			m |= SDL_KMOD_ALT;
+		if (k[SDL_SCANCODE_LGUI] || k[SDL_SCANCODE_RGUI])
+			m |= SDL_KMOD_GUI;
 	}
 	return m;
 }

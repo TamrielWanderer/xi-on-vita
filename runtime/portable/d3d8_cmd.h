@@ -83,6 +83,8 @@ static struct {
 	int running; /* inline: a record being run (one that records another is a bug) */
 	uint32_t scratch; /* the worker's argument frame for the short records (W_FAST), guest memory */
 	uint32_t presents_sent; /* the game's thread: the Presents handed to the worker */
+	uint32_t present_tag;
+	uint64_t present_at_ns;
 	volatile uint32_t
 		presents_done; /* ... and the ones it has run (the game stays at most one frame ahead) */
 	uint64_t present_waits,
@@ -129,7 +131,7 @@ static void d3dw_worker(void *arg)
 	(void)arg;
 	g_w.worker_tid = plat_thread_id();
 	for (;;) {
-		uint32_t h = g_w.head;
+		uint32_t h = plat_atomic_add32(&g_w.head, 0);
 		if (g_w.tail == h) {
 			/* (asleep first, then head read again: d3dw_flush moves head, then reads asleep - one of the two sees
              * the other's write, so a batch handed over is never left without a wake) */

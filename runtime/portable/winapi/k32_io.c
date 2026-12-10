@@ -54,6 +54,18 @@ static void fail_plat(void)
 	gt_set_error(win32_error(plat_error()));
 }
 
+/* Maps a guest path without touching the disk; see vfs_map_path. */
+static int map_of(uint32_t guest_str, char *host, size_t n)
+{
+	int r = guest_str ? vfs_map_path((const char *)GUEST_PTR(guest_str),
+					 host, n) :
+			    0;
+
+	if (!r)
+		gt_set_error(ERROR_PATH_NOT_FOUND);
+	return r;
+}
+
 /* A guest path argument to a host path; sets ERROR_PATH_NOT_FOUND if it maps nowhere. */
 static int host_of(uint32_t guest_str, char *host, size_t n)
 {
@@ -315,8 +327,37 @@ static void file_close(void *f)
 {
 	plat_file_close((PlatFile *)f);
 }
-#define IO_UNLOCK() ((void)0)
-#define IO_LOCK() ((void)0)
+/*
+ * Opens, attribute checks, and folder listings let other guest threads run,
+ * as reads do. The game thread waited on the loader's opens of DATs.
+ * FFXI_IO_UNLOCK=0 keeps the lock.
+ */
+static int io_unlocks(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_IO_UNLOCK");
+
+		on = !e || strcmp(e, "0");
+	}
+	return on;
+}
+
+static void io_unlock(void)
+{
+	if (io_unlocks())
+		gt_unlock();
+}
+
+static void io_lock(void)
+{
+	if (io_unlocks())
+		gt_lock();
+}
+
+#define IO_UNLOCK() io_unlock()
+#define IO_LOCK() io_lock()
 #define IO_DIRECT 0
 #endif
 
@@ -336,8 +377,10 @@ static void sh_CreateFileA(Guest *g)
 {
 	char host[1400];
 	uint32_t access = ARG(1), disp = ARG(4);
-	if (!host_of(ARG(0), host, sizeof host)) {
-		trace_miss("CreateFileA", ARGS(0));
+	int mapped = map_of(ARG(0), host, sizeof(host));
+
+	if (!mapped) {
+		trace_miss("CreateFileA", ARG(0) ? ARGS(0) : "");
 		RET(INVALID_HANDLE, 7);
 	}
 	int flags = ((access & GENERIC_READ) || !(access & GENERIC_WRITE) ?
@@ -377,8 +420,13 @@ static void sh_CreateFileA(Guest *g)
 		gt_set_error(ERROR_INVALID_PARAMETER);
 		RET(INVALID_HANDLE, 7);
 	}
-	/* the disk without the guest lock on the Switch (10-28 ms an open on its card, the game thread waiting) */
+	/*
+	 * Case matching and disk I/O run without the guest lock so the loader
+	 * thread does not stall the game thread.
+	 */
 	IO_UNLOCK();
+	if (mapped == 1)
+		vfs_match_case(host);
 	/*
 	 * whether it existed: only CREATE_ALWAYS and OPEN_ALWAYS report it,
 	 * which saves a disk trip otherwise
@@ -593,10 +641,19 @@ static void sh_GetFileAttributesA(Guest *g)
 {
 	char host[1400];
 	PlatStat st;
-	if (!host_of(ARG(0), host, sizeof host))
+	int mapped = map_of(ARG(0), host, sizeof(host));
+
+	if (!mapped)
 		RET(0xFFFFFFFFu, 1);
-	if (!plat_stat(host, &st)) {
-		fail_plat();
+	IO_UNLOCK();
+	if (mapped == 1)
+		vfs_match_case(host);
+	int ok = plat_stat(host, &st);
+	PlatError err = ok ? (PlatError)0 : plat_error();
+
+	IO_LOCK();
+	if (!ok) {
+		gt_set_error(win32_error(err));
 		RET(0xFFFFFFFFu, 1);
 	}
 	RET(attributes(&st), 1);
@@ -700,63 +757,90 @@ static void find_list(Find *f, const char *pattern, int dots);
 static void sh_FindFirstFileA(Guest *g)
 {
 	char full[1024];
-	if (!vfs_full_path(ARGS(0), full, sizeof full)) {
+
+	if (!ARG(0) || !vfs_full_path(ARGS(0), full, sizeof(full))) {
 		gt_set_error(ERROR_PATH_NOT_FOUND);
 		RET(INVALID_HANDLE, 2);
 	}
 	char *slash = strrchr(full, '\\');
 	char pattern[300];
-	snprintf(pattern, sizeof pattern, "%s", slash + 1);
-	char one[1400];
-	if (pattern[0] && !strchr(pattern, '*') && !strchr(pattern, '?') &&
-	    vfs_host_path(full, one, sizeof one)) {
-		/* one named file, where the game would open it: a DAT overlay's or a file mounted on its own
-         * (its folder may not exist in the install: ROM255\, a stand-in for a viewer file) */
-		Find *f = (Find *)calloc(1, sizeof *f);
-		char *sep = strrchr(one, plat_path_sep);
-		*sep = 0;
-		snprintf(f->dir_host, sizeof f->dir_host, "%s", one);
-		f->names = (char **)malloc(sizeof *f->names);
-		f->names[f->n++] = strdup(sep + 1);
-		if (find_fill(f, ARG(1)))
-			RET(k_new(K_FIND, f, find_close), 2);
-		find_close(f);
-	}
+	int wildcard;
+	char one[1400], dir_host[1400];
+	int one_map = 0, dir_map = 0;
+
+	snprintf(pattern, sizeof(pattern), "%s", slash + 1);
+	wildcard = strchr(pattern, '*') || strchr(pattern, '?');
+	if (pattern[0] && !wildcard)
+		one_map = vfs_map_path(full, one, sizeof(one));
 	if (slash == full + 2)
 		slash[1] = 0; /* the root keeps its backslash */
 	else
 		*slash = 0;
-	Find *f = (Find *)calloc(1, sizeof *f);
-	if (!vfs_host_path(full, f->dir_host, sizeof f->dir_host)) {
-		free(f);
+	dir_map = vfs_map_path(full, dir_host, sizeof(dir_host));
+	if (!one_map && !dir_map) {
 		gt_set_error(ERROR_PATH_NOT_FOUND);
 		RET(INVALID_HANDLE, 2);
 	}
-	int wildcard = strchr(pattern, '*') || strchr(pattern, '?');
-	/* The host's part without the guest lock (the game's loader thread asks for one DAT at a time, and held it
-     * 8-30 ms each on the Switch's card while the game thread waited). One name without wildcards: looked at
-     * directly, which finds it whatever its case where the file system ignores case (the Switch's card, macOS,
-     * Windows); listing the folder (hundreds of DATs) to match it is for where that fails. Both the Switch's: elsewhere
-     * the folder is listed with the lock held, as before. */
-	IO_UNLOCK();
+	int dots = wildcard && strlen(full) > 3;
+	Find *f = (Find *)calloc(1, sizeof(*f));
 	const char *first = NULL;
 	PlatStat first_st;
-	if (!wildcard && IO_DIRECT) {
-		char host[1700];
-		snprintf(host, sizeof host, "%s%c%s", f->dir_host,
-			 plat_path_sep, pattern);
-		if (plat_stat(host, &first_st)) {
-			f->names = (char **)malloc(sizeof *f->names);
-			f->names[f->n++] = strdup(pattern);
-			f->next = 1, first = f->names[0];
+
+	/*
+	 * Case matching, single-file stats, and folder listings run without
+	 * the guest lock so loader thread DAT lookups do not block rendering.
+	 */
+	IO_UNLOCK();
+	if (one_map) {
+		/*
+		 * One named file, where the game would open it: a DAT overlay
+		 * or a file mounted on its own (its folder may not exist in
+		 * the install, e.g. ROM255\ for a viewer stand-in).
+		 */
+		if (one_map == 1)
+			vfs_match_case(one);
+		char *sep = strrchr(one, plat_path_sep);
+
+		if (sep && plat_stat(one, &first_st)) {
+			*sep = 0;
+			snprintf(f->dir_host, sizeof(f->dir_host), "%s", one);
+			f->names = (char **)malloc(sizeof(*f->names));
+			f->names[f->n++] = strdup(sep + 1);
+			f->next = 1;
+			first = f->names[0];
 		}
 	}
-	if (!first)
-		find_list(f, pattern, wildcard && strlen(full) > 3);
-	int found = first || find_next_stat(f, &first, &first_st);
+	if (!first && dir_map) {
+		if (dir_map == 1)
+			vfs_match_case(dir_host);
+		snprintf(f->dir_host, sizeof(f->dir_host), "%s", dir_host);
+		if (pattern[0] && !wildcard && IO_DIRECT) {
+			char host[1700];
+
+			snprintf(host, sizeof(host), "%s%c%s", f->dir_host,
+				 plat_path_sep, pattern);
+			if ((!one_map || strcmp(host, one) != 0) &&
+			    plat_stat(host, &first_st)) {
+				f->names = (char **)malloc(sizeof(*f->names));
+				f->names[f->n++] = strdup(pattern);
+				f->next = 1;
+				first = f->names[0];
+			}
+		}
+		if (!first)
+			find_list(f, pattern, dots);
+	}
+	int found = first != NULL ||
+		    (dir_map && find_next_stat(f, &first, &first_st));
+
 	IO_LOCK();
+	if (!found && !dir_map) {
+		find_close(f);
+		gt_set_error(ERROR_PATH_NOT_FOUND);
+		RET(INVALID_HANDLE, 2);
+	}
 	if (!found && f->listed < 0) {
-		free(f);
+		find_close(f);
 		trace_miss("FindFirstFileA", ARGS(0));
 		gt_set_error(ERROR_PATH_NOT_FOUND);
 		RET(INVALID_HANDLE, 2);
@@ -1061,19 +1145,27 @@ static void sh_CreateFileW(Guest *g)
 static void sh_CopyFileA(Guest *g)
 {
 	char from[1400], to[1400];
-	if (!host_of(ARG(0), from, sizeof from) ||
-	    !host_of(ARG(1), to, sizeof to))
+	int from_map = map_of(ARG(0), from, sizeof(from));
+	int to_map = from_map ? map_of(ARG(1), to, sizeof(to)) : 0;
+	int fail_exists = ARG(2) != 0;
+
+	if (!from_map || !to_map)
 		RET(0, 3);
 	gt_unlock();
+	if (from_map == 1)
+		vfs_match_case(from);
+	if (to_map == 1)
+		vfs_match_case(to);
 	size_t size = 0;
 	unsigned char *data = plat_read_file(from, &size);
 	PlatFile *f =
-		data ? plat_file_open(to, PLAT_WRITE | PLAT_CREATE |
-						  PLAT_TRUNCATE |
-						  (ARG(2) ? PLAT_EXCL : 0)) :
+		data ? plat_file_open(to,
+				      PLAT_WRITE | PLAT_CREATE | PLAT_TRUNCATE |
+					      (fail_exists ? PLAT_EXCL : 0)) :
 		       NULL;
 	int ok = f && plat_file_write(f, data, (uint32_t)size) == (int64_t)size;
 	PlatError e = plat_error();
+
 	if (f)
 		plat_file_close(f);
 	free(data);

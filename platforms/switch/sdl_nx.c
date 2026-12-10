@@ -709,6 +709,7 @@ static void key(SDL_Scancode sc, int down)
 	e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
 	e.key.windowID = WINDOW_ID;
 	e.key.scancode = sc;
+	e.key.mod = SDL_GetModState();
 	e.key.down = down != 0;
 	push(&e);
 }
@@ -722,6 +723,8 @@ SDL_Keymod SDL_GetModState(void)
 		m |= SDL_KMOD_SHIFT;
 	if (g_keystate[SDL_SCANCODE_LALT] || g_keystate[SDL_SCANCODE_RALT])
 		m |= SDL_KMOD_ALT;
+	if (g_keystate[SDL_SCANCODE_LGUI] || g_keystate[SDL_SCANCODE_RGUI])
+		m |= SDL_KMOD_GUI;
 	return m;
 }
 

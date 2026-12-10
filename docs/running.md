@@ -168,6 +168,7 @@ window that is hidden.
 | `FFXI_NET_TRACE=1` | Log every connect and the first bytes of every packet; `2` logs whole packets. It logs sign-in hashes too. |
 | `FFXI_D3D12_DEBUG=1` | Direct3D 12 debug layer. |
 | `FFXI_VK_VALIDATION=1` | Vulkan: the Khronos validation layer. |
+| `FFXI_VK_LOADER=<path>` | Vulkan: the loader SDL opens for the window, and the renderer uses (`libvulkan`). On a Mac, Homebrew's is tried next, then SDL's own search. The start line names the loader in use. |
 | `FFXI_DISCORD=0` | No Discord Rich Presence. |
 | `FFXI_DISCORD_NAME=0` | Rich Presence without the character's name (jobs and zone only). |
 | `FFXI_DISCORD_APP_ID` | The Discord application the presence is shown as, in place of the built-in one. |
@@ -188,3 +189,11 @@ window that is hidden.
 | `FFXI_RECOMP_TRACE=1` | Log every shim call, and every failed `CreateFileA` / `FindFirstFileA` path. |
 | `FFXI_RECOMP_MISSING=1` | Log imports that have no shim. |
 | `MTL_DEBUG_LAYER=1` | Metal API validation. |
+| `FFXI_GI_ZONE_WAIT=1` | Metal and Vulkan: the game's thread waits for the bounce light's zone structure at a zone change, as before. By default it is built while frames go on, without bounce light until it is ready. |
+| `FFXI_SCENE_PIPE_SYNC=1` | Metal and Vulkan: build the scene renderer's pipelines in place, the game waiting. By default they build in the background (the nearest ready one draws meanwhile), and the ones built before are built again at start-up. |
+| `FFXI_IO_UNLOCK=0` | Keep the guest lock while a file is opened or a folder listed, as before. By default other guest threads run meanwhile, as they do during reads. Frame traces show the game thread's wait for the lock as `lock_ms`. |
+| `FFXI_GT_HOLD_LOG=1` | When the game thread waits over 5 ms for the guest lock, log (`[gthold]`) the longest hold by another thread meanwhile: its thread, how long, and the shim and caller it took and let go of the lock in. |
+| `FFXI_LOCK_YIELD=1` | A thread waiting for the guest lock spins through the scheduler before it sleeps, as before. By default it spins on the CPU. |
+| `FFXI_LOCK_FIFO=1` | Hand the guest lock on in strict ticket order, as before. By default a free lock goes to a waiter that is running, the game thread first, and a thread kept waiting over 2 ms goes ahead. The Wii and the Switch always use ticket order. |
+| `FFXI_THREAD_QOS=0` | (macOS) Leave guest threads at the class they start in. By default they are raised to user-initiated, so they run on fast cores and wake on time. |
+| `FFXI_SKY_EASE=0` | With `sky_chase` 2, show the clock's or the game's sun and moon at once, as before. By default the shown light turns at most 30 degrees a second, fades out and in over a larger change, and the clock moves to match the game's light when they stay apart. Frame traces show the fade as `sun_fade`. |

@@ -20,8 +20,8 @@ only while that is on.
 
 --sdf draws the same letters as distance fields instead, written straight to the
 pack as <hash>_256x256_sdf.dds, also a High Res Glyphs entry. A back end that
-cuts their edges in its shader (gfx_sdf_supported: Metal) draws them sharp at
-any size; the others use the _hr entry. Needs scipy too.
+cuts their edges in its shader (gfx_sdf_supported: Metal, Vulkan) draws them
+sharp at any size; the others use the _hr entry. Needs scipy too.
 
   python3 tools/make_menu2fon.py --sdf --scale 4 \\
       --out assets/textures/5aa6bcef1f3cd21c_256x256_sdf.dds

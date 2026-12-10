@@ -220,7 +220,9 @@ size_t xi_packets_process(int outgoing, const uint8_t *buf, size_t size,
 typedef struct XiProfMark {
 	uint64_t wall, cpu;
 	int heap_kb;
+	int active;
 } XiProfMark;
+int xi_prof_active(void);
 void xi_prof_begin(XiProfMark *m, Addon *a);
 void xi_prof_end(const XiProfMark *m, Addon *a, const char *where);
 /*
@@ -235,8 +237,10 @@ const XiEvent *xi_prof_event(const XiEvent *e);
 void xi_prof_frame(void);
 /* Call at the end of the addon host's frame (addons_frame). */
 void xi_prof_frame_end(void);
-/* /addon prof [reset | slow <ms> | <name>] */
+/* /addon prof [on | off | reset | slow <ms> | <name>] */
 void xi_prof_command(char w[][256], int n);
+int xi_any_listens(const char *name);
+int xi_any_imgui_listener(void);
 
 /* --- code patches (patch.c) ----------------------------------------------- */
 

@@ -43,8 +43,14 @@ typedef struct GfxFxSettings {
 		scene_ao_q, scene_ao_radius, scene_ao_chars, scene_ao_debug,
 		upscale, upscale_scale, upscale_sharpen, grass, grass_radius,
 		grass_density, grass_height, grass_width, grass_slope,
-		grass_wind;
-	float scene_shadow_low, scene_shadow_tilt;
+		grass_wind, grass_mog_garden;
+	float scene_shadow_low, scene_shadow_tilt, sky_chase, scene_veil;
+	float layers;
+	float scene_shadow_cascades, scene_ao_res, scene_gi_rate;
+	float scene_shadow_probe, render_scale, upscale_native;
+	float sky_clock_scale, sky_clock_offset, sky_clock_game;
+	float scene_shadow_chars, scene_shadow_band, scene_shadow_roll;
+	float scene_shadow_fine;
 } GfxFxSettings;
 
 extern GfxFxSettings g_fxs;
@@ -55,6 +61,18 @@ extern GfxFxSettings g_fxs;
 void fx_config(void);
 /* Rereads the settings file if it changed (from Present, twice a second). */
 void fx_reload(void);
+
+/*
+ * What a settings change remade. A change (gfx_fx_set, or the settings file
+ * reread) logs one line: the keys that changed, and the GPU objects the back
+ * end made until FX_CHANGE_FRAMES frames pass with no further change. A back
+ * end that counts them calls fx_made for each object and fx_change_tick once
+ * a frame. Elsewhere the line has only the keys, at the file's reread.
+ */
+enum { FX_MADE_PIPELINE, FX_MADE_TEXTURE, FX_MADE_SCALER, FX_MADE_KINDS };
+enum { FX_CHANGE_FRAMES = 120 };
+void fx_made(int kind, const char *what);
+void fx_change_tick(void);
 
 /*
  * GPU time per pass (gfx_pass_timing, gfx.h). The back end tags each pass with
@@ -86,6 +104,20 @@ enum {
 	GFX_PASS_HDR, /* scene_hdr: float target (made once), tonemap */
 	GFX_PASS_LAMPS, /* scene_lamp_glow: lamp glows */
 	GFX_PASS_UPSCALE, /* motion, depth, MetalFX; own cmd buffer if timed */
+	GFX_PASS_UP_WAIT, /* the next buffer's wait for the upscaler (S1) */
+	GFX_PASS_OTHER, /* blits and computes in the frame's buffer, no tag */
+	/* the game's own passes, tagged only while a frame trace times them */
+	GFX_PASS_GAME_WORLD, /* into a large target before the scene is done */
+	GFX_PASS_GAME_UI, /* after the scene is done: the interface */
+	GFX_PASS_GAME_OTHER, /* the rest: small targets, probes */
+	GFX_PASS_POST_FOG, /* modern fog, and the fog volume with shafts off */
+	/*
+	 * Shadow zone's parts, already in it: its vertex stage, the gap before
+	 * its fragment stage starts, and that stage. In that order.
+	 */
+	GFX_PASS_SHADOW_VERTS,
+	GFX_PASS_SHADOW_GAP,
+	GFX_PASS_SHADOW_PIXELS,
 	GFX_NPASSES
 };
 /* timing is on: FFXI_PROFILE=1, or /fx prof */

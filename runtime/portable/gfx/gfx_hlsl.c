@@ -281,7 +281,11 @@ static void emit_fog_factor(Sb *b, const char *dst, int mode, const char *dist)
 	case 3:
 		sb_printf(
 			b,
-			"  %s = saturate((u.params.w - %s) / (u.params.w - u.params.z));\n",
+			"  {\n    float fog_span = u.params.w - u.params.z;\n"
+			"    if (abs(fog_span) < 1e-6) {\n"
+			"      fog_span = 1e-6;\n"
+			"    }\n"
+			"    %s = saturate((u.params.w - %s) / fog_span);\n  }\n",
 			dst, dist);
 		break;
 	default:
@@ -316,10 +320,16 @@ static void emit_lighting(Sb *b, const GfxVsKey *k, int pixel, int which)
 		sb_printf(
 			b,
 			"  float3 amb = u.ambient.rgb, dif = float3(0, 0, 0), spc = float3(0, 0, 0);\n");
-	if (k->specular)
-		sb_printf(b, "  float3 V = %s;\n",
-			  k->localviewer ? "normalize(-pe)" :
-					   "float3(0, 0, -1)");
+	if (k->specular) {
+		if (k->localviewer)
+			sb_printf(
+				b,
+				"  float vl = length(pe);\n"
+				"  float3 V = float3(0, 0, -1);\n"
+				"  if (vl > 1e-20) {\n    V = -pe / vl;\n  }\n");
+		else
+			sb_printf(b, "  float3 V = float3(0, 0, -1);\n");
+	}
 	for (int i = 0; i < k->nlights; ++i) {
 		int t = k->light_type[i];
 		if ((which == 1 && t != 3) || (which == 2 && t == 3))
@@ -354,9 +364,20 @@ static void emit_lighting(Sb *b, const GfxVsKey *k, int pixel, int which)
 			b,
 			"    amb += L.ambient.rgb * a;\n    float ndl = max(dot(N, l), 0.0);\n    dif += L.diffuse.rgb * (ndl * a);\n");
 		if (k->specular)
-			sb_printf(
-				b,
-				"    if (ndl > 0.0) spc += L.specular.rgb * (pow(max(dot(N, normalize(V + l)), 0.0), u.params.x) * a);\n");
+			sb_printf(b,
+				  "    if (ndl > 0.0) {\n"
+				  "      float3 hv = V + l;\n"
+				  "      float hl = length(hv);\n"
+				  "      float ndh = 0.0;\n"
+				  "      if (hl > 1e-20) {\n"
+				  "        ndh = max(dot(N, hv / hl), 0.0);\n"
+				  "      }\n"
+				  "      float sp = 0.0;\n"
+				  "      if (ndh > 0.0) {\n"
+				  "        sp = pow(ndh, u.params.x);\n"
+				  "      }\n"
+				  "      spc += L.specular.rgb * (sp * a);\n"
+				  "    }\n");
 		sb_printf(b, "  }\n");
 	}
 	if (which == 1)

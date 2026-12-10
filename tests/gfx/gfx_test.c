@@ -236,6 +236,66 @@ static void test_texture(void)
 	gfx_tex_destroy(t);
 }
 
+static void test_sdf(void)
+{
+	if (!gfx_sdf_supported())
+		return;
+	/*
+	 * 8x1 step: R=0 left half, R=255 right half, grey B=0xCC. Over 32 px
+	 * (4 px/texel, dFdx = 0.25), D3D integer pixel centers put u=0.5 at
+	 * x=16, while x=15 (sd.r=0.25) and x=17 (sd.r=0.75) verify 1-pixel
+	 * gradient sharpening.
+	 */
+	uint32_t ramp[8] = {
+		0x000000CCu, 0x000000CCu, 0x000000CCu, 0x000000CCu,
+		0x00FF00CCu, 0x00FF00CCu, 0x00FF00CCu, 0x00FF00CCu
+	};
+	GfxTex *t = gfx_tex_create(GFX_TEX_2D, 21, 8, 1, 1, GFX_USE_SAMPLE);
+	GfxDraw d;
+	UiVert v[4];
+
+	gfx_tex_upload(t, 0, 0, ramp, 32);
+	defaults(&d);
+	layout_ui(&d);
+	d.tex[0] = t;
+	d.samp[0].min = 2;
+	d.samp[0].mag = 2;
+	d.samp[0].addr_u = 3;
+	d.samp[0].addr_v = 3;
+	d.fs.st[0].tex = 3;
+	quad(v, 0, 0, 32, 32, 0xFFFFFFFFu, 0.5f);
+	gfx_clear(0, NULL, 3, 0x00000000u, 1.0f, 0, VP);
+	draw_ui(&d, v);
+	readback();
+	CHECK(px(4, 8) == 0x00000000u, "sdf outside: %08x", px(4, 8));
+	CHECK(px(15, 8) == 0x00000000u, "sdf sharp out: %08x", px(15, 8));
+	CHECK(near(px(16, 8), 0x40CCCCCCu, 3), "sdf edge: %08x", px(16, 8));
+	CHECK(near(px(17, 8), 0x80CCCCCCu, 2), "sdf sharp in: %08x", px(17, 8));
+	CHECK(near(px(28, 8), 0x80CCCCCCu, 2), "sdf inside: %08x", px(28, 8));
+
+	/* tex 4: premultiplied by coverage before the 0-128 alpha scale */
+	d.fs.st[0].tex = 4;
+	gfx_clear(0, NULL, 3, 0x00000000u, 1.0f, 0, VP);
+	draw_ui(&d, v);
+	readback();
+	CHECK(near(px(16, 8), 0x40666666u, 3), "sdfa edge: %08x", px(16, 8));
+	CHECK(near(px(28, 8), 0x80CCCCCCu, 2), "sdfa inside: %08x", px(28, 8));
+	gfx_tex_destroy(t);
+
+	/* rim-only pixel (R=0x20, G=0xE0, B=0xCC, A=0x80): black, half alpha */
+	uint32_t rim = 0x8020E0CCu;
+
+	t = gfx_tex_create(GFX_TEX_2D, 21, 1, 1, 1, GFX_USE_SAMPLE);
+	gfx_tex_upload(t, 0, 0, &rim, 4);
+	d.tex[0] = t;
+	d.fs.st[0].tex = 3;
+	gfx_clear(0, NULL, 3, 0x00000000u, 1.0f, 0, VP);
+	draw_ui(&d, v);
+	readback();
+	CHECK(near(px(16, 8), 0x40000000u, 2), "sdf rim: %08x", px(16, 8));
+	gfx_tex_destroy(t);
+}
+
 static void test_alpha(void)
 {
 	gfx_clear(0, NULL, 3, 0xFF000000u, 1.0f, 0, VP);
@@ -312,6 +372,35 @@ static void test_lighting(void)
 	readback();
 	/* 0.25 ambient + 0.5 diffuse = 0.75 */
 	CHECK(near(px(16, 16), 0xFFBFBFBFu, 2), "lighting: %08x", px(16, 16));
+	/* specular with Power == 0 and l == -V: must stay finite, not NaN */
+	gfx_clear(0, NULL, 3, 0xFF000000u, 1.0f, 0, VP);
+	float vert2[4][6] = { { -1, 1, 0.5f, 0, 0, 1 },
+			      { 1, 1, 0.5f, 0, 0, 1 },
+			      { -1, -1, 0.5f, 0, 0, 1 },
+			      { 1, -1, 0.5f, 0, 0, 1 } };
+	d.vs.specular = 1;
+	d.fs.specular_add = 1;
+	d.u.params[0] = 0.0f;
+	d.u.mat_s[0] = d.u.mat_s[1] = d.u.mat_s[2] = d.u.mat_s[3] = 1;
+	d.u.light[0].specular[0] = d.u.light[0].specular[1] =
+		d.u.light[0].specular[2] = 1;
+	d.u.light[0].dir[2] = 1;
+	d.data[0] = vert2;
+	d.size[0] = sizeof(vert2);
+	gfx_draw(&d);
+	readback();
+	CHECK(near(px(16, 16), 0xFFBFBFBFu, 2), "lighting specular edge: %08x",
+	      px(16, 16));
+	/* specular with Power == 0 and ndh > 0: (N.H)^0 == 1 -> +0.125 */
+	gfx_clear(0, NULL, 3, 0xFF000000u, 1.0f, 0, VP);
+	d.u.mat_s[0] = d.u.mat_s[1] = d.u.mat_s[2] = 0.125f;
+	d.u.light[0].dir[2] = -1;
+	d.data[0] = vert;
+	d.size[0] = sizeof(vert);
+	gfx_draw(&d);
+	readback();
+	CHECK(near(px(16, 16), 0xFFDFDFDFu, 2),
+	      "lighting specular power 0: %08x", px(16, 16));
 }
 
 /* A point light just before the middle of a large quad: lit per pixel (light 2) its pool shows in
@@ -379,6 +468,14 @@ static void test_fog(void)
 	draw_ui(&d, v);
 	readback();
 	CHECK(near(px(16, 16), 0xFF808080u, 2), "fog: %08x", px(16, 16));
+	/* degenerate linear fog (start == end == w): finite, fully fogged */
+	gfx_clear(0, NULL, 3, 0xFF000000u, 1.0f, 0, VP);
+	d.u.params[2] = 1;
+	d.u.params[3] = 1;
+	draw_ui(&d, v);
+	readback();
+	CHECK(near(px(16, 16), 0xFFFFFFFFu, 2), "fog equal start/end: %08x",
+	      px(16, 16));
 }
 
 static void test_shaders(void)
@@ -1824,6 +1921,7 @@ int main(int argc, char **argv)
 	test_rhw_edges();
 	test_cull();
 	test_texture();
+	test_sdf();
 	test_alpha();
 	test_depth();
 	test_lighting();

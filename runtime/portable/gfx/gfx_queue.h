@@ -60,10 +60,26 @@ void gfxq_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 		const uint32_t vp[6]);
 void gfxq_draw(const GfxDraw *d);
 void gfxq_scene_done(GfxTex *color, const GfxScene *s);
+int gfxq_world_draw(const GfxWorldFrame *f);
 void gfxq_chars_draw(const GfxCharFrame *f);
+void gfxq_lamps(const GfxWorldLight *l, uint32_t n);
+void gfxq_shadow_begin(const GfxShadowFrame *f);
+void gfxq_set_fixed_light(int fixed);
+void gfxq_set_weather(int weather);
+void gfxq_gi_zone(const GfxGiZone *z);
+void gfxq_gi_frame(const GfxGiFrame *f);
+void gfxq_world_time(int pass);
+int gfxq_rt_supported(void);
 void gfxq_fx_set(const char *key, float v);
+void gfxq_fx_default(const char *key, float v);
 void gfxq_present(GfxTex *backbuffer);
+/*
+ * Present from the d3d8 worker; the main hook and pacing capture already ran
+ * on the game thread.
+ */
+void gfxq_present_worker(GfxTex *backbuffer, uint32_t tag, uint64_t at_ns);
 void gfxq_finish(void);
+void gfxq_drain_call(void (*fn)(void *), void *arg);
 void gfxq_set_sync_pipelines(int on);
 uint32_t gfxq_failures(void);
 void gfxq_set_focus(const float *pos);
@@ -75,6 +91,14 @@ void gfxq_set_moghouse(int in);
  * first (d3dw_gfx_hook).
  */
 extern void (*gfxq_record_hook)(void);
+/* Runs on the calling thread at the start of each gfxq_present. */
+extern void (*gfxq_present_main_hook)(void);
+/*
+ * Present pacing metadata captured for the OP_PRESENT currently running.
+ * Back ends built with GFX_QUEUE must read these instead of gfx_present_*.
+ */
+extern uint32_t gfxq_present_tag;
+extern uint64_t gfxq_present_at_ns;
 void gfxq_trace_dump(const char *path);
 
 /*
@@ -124,6 +148,7 @@ void gfxq_call_result(GfxqCall *call, int result);
 #define gfx_draw gfxq_draw
 #define gfx_scene_done gfxq_scene_done
 #define gfx_fx_set gfxq_fx_set
+#define gfx_fx_default gfxq_fx_default
 #define gfx_present gfxq_present
 #define gfx_finish gfxq_finish
 #define gfx_set_sync_pipelines gfxq_set_sync_pipelines
@@ -132,6 +157,15 @@ void gfxq_call_result(GfxqCall *call, int result);
 #define gfx_set_moghouse gfxq_set_moghouse
 #define gfx_trace_dump gfxq_trace_dump
 #define gfx_chars_draw(f) (gfxq_chars_draw(f), (int)((f)->nitem > 0))
+#define gfx_world_draw gfxq_world_draw
+#define gfx_lamps gfxq_lamps
+#define gfx_shadow_begin gfxq_shadow_begin
+#define gfx_set_fixed_light gfxq_set_fixed_light
+#define gfx_set_weather gfxq_set_weather
+#define gfx_gi_zone gfxq_gi_zone
+#define gfx_gi_frame gfxq_gi_frame
+#define gfx_world_time gfxq_world_time
+#define gfx_rt_supported gfxq_rt_supported
 /*
  * gfx_fx_get, gfx_sun_shadows_shown and gfx_sun_prime read the back end's CPU
  * state, so they stay direct calls from the game thread.

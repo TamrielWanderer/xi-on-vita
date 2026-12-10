@@ -46,16 +46,21 @@ void objc_autoreleasePoolPop(void *pool);
  * What d3d8.c holds as a GfxTex* or GfxBuf*: the back end's object, once the
  * render thread has made it.
  */
+#define QASYNC_PROBES 16u
+
 typedef struct QTex {
 	GfxTex *real;
 	uint32_t fmt, w, h;
 	/*
-	 * Async read answers: three copies the render thread fills in turn. pub
-	 * is the newest + 1.
+	 * Async read answers: one slot per read within a frame so multiple
+	 * probes on the same target keep separate histories. async_lock guards
+	 * the short buffer copy between the game and render threads.
 	 */
-	uint8_t *async[3];
-	uint32_t async_size, async_key;
-	volatile uint32_t async_pub;
+	uint8_t *async_buf[QASYNC_PROBES];
+	uint8_t async_ready[QASYNC_PROBES];
+	uint8_t *async_tmp;
+	uint32_t async_size, async_key, async_frame, async_count;
+	uint32_t async_lock;
 } QTex;
 
 typedef struct QBuf {
@@ -142,7 +147,7 @@ static uint32_t vertex_count(uint32_t prim, uint32_t n)
 	case GFX_TRIANGLESTRIP:
 		return n + 2;
 	case GFX_TRIANGLEFAN:
-		return n * 3;
+		return n + 2;
 	default:
 		return 0;
 	}
@@ -218,6 +223,13 @@ enum {
 	OP_SET_MOGHOUSE,
 	OP_CALL,
 	OP_CHARS_DRAW,
+	OP_WORLD_DRAW,
+	OP_LAMPS,
+	OP_SHADOW_BEGIN,
+	OP_SET_FIXED_LIGHT,
+	OP_SET_WEATHER,
+	OP_GI_FRAME,
+	OP_WORLD_TIME,
 };
 
 /*
@@ -230,12 +242,19 @@ struct GfxqCall {
 	uint32_t u[6];
 	int result;
 	volatile uint32_t done;
+	void (*user_fn)(void *arg);
 };
 
 typedef struct Cmd {
 	uint32_t op,
 		size; /* size: this header and its body, a multiple of 16 */
 } Cmd;
+
+struct present_op {
+	GfxTex *bb;
+	uint32_t tag;
+	uint64_t at_ns;
+};
 
 typedef struct Batch {
 	uint8_t *p;
@@ -405,6 +424,7 @@ static void drain(void)
 {
 	if (gfxq_record_hook)
 		gfxq_record_hook();
+	batch_flush();
 #if defined(GFXQ_OWNED)
 	if (g_threaded) {
 		GfxqCall c = { nop_call };
@@ -454,26 +474,37 @@ typedef struct DrawRec {
 } DrawRec;
 
 static void run_chars(const uint8_t *body);
+static void run_world(const uint8_t *body);
+static void run_shadow_begin(const uint8_t *body);
+static void run_gi_frame(const uint8_t *body);
 
 static void run_draw(const uint8_t *body)
 {
 	static GfxDraw d; /* the render thread's */
 	const DrawRec *r = (const DrawRec *)body;
 	memcpy(&d, r->head, sizeof r->head);
-	{
-		/*
-		 * u: the pieces changed since the last draw (u_delta). The
-		 * render thread's d keeps the rest.
-		 */
+	if (r->umask) {
+		size_t np = (r->need + U_PIECE - 1) / U_PIECE;
+		uint64_t all = np >= 64 ? ~0ull : ((1ull << np) - 1ull);
 		const uint8_t *src = body + sizeof(DrawRec);
-		for (size_t at = 0, i = 0; at < r->need; at += U_PIECE, ++i)
-			if (r->umask >> i & 1u) {
-				size_t len = r->need - at < U_PIECE ?
-						     r->need - at :
-						     U_PIECE;
-				memcpy((uint8_t *)&d.u + at, src, len);
-				src += len;
-			}
+
+		if (r->umask == all) {
+			memcpy(&d.u, src, r->need);
+		} else {
+			/*
+			 * u: the pieces changed since the last draw (u_delta).
+			 * The render thread's d keeps the rest.
+			 */
+			for (size_t at = 0, i = 0; at < r->need;
+			     at += U_PIECE, ++i)
+				if (r->umask >> i & 1u) {
+					size_t len = r->need - at < U_PIECE ?
+							     r->need - at :
+							     U_PIECE;
+					memcpy((uint8_t *)&d.u + at, src, len);
+					src += len;
+				}
+		}
 	}
 	memcpy(&d.tex, body + r->tail_off,
 	       sizeof(GfxDraw) - offsetof(GfxDraw, tex));
@@ -512,15 +543,30 @@ typedef struct CreateRec {
 	uint32_t fmt, w, h_, levels, size;
 } CreateRec;
 
-static void run_async_read(QTex *t, uint32_t face, uint32_t level,
-			   uint32_t pitch)
+static void qasync_lock(QTex *t)
 {
-	uint32_t pub = t->async_pub,
-		 next = pub % 3; /* pub is 1..3 or 0: write the one after it */
-	if (!t->async[next])
-		t->async[next] = (uint8_t *)malloc(t->async_size);
-	gfx_tex_read_async(t->real, face, level, t->async[next], pitch);
-	plat_atomic_cas32(&t->async_pub, pub, next + 1);
+	while (plat_atomic_cas32(&t->async_lock, 0, 1) != 0)
+		plat_pause();
+}
+
+static void qasync_unlock(QTex *t)
+{
+	plat_atomic_cas32(&t->async_lock, 1, 0);
+}
+
+static void run_async_read(QTex *t, uint32_t slot, uint32_t face,
+			   uint32_t level, uint32_t pitch)
+{
+	if (slot >= QASYNC_PROBES || !t->async_size || !t->async_buf[slot])
+		return;
+	if (!t->async_tmp)
+		t->async_tmp = (uint8_t *)calloc(1, t->async_size);
+	if (!t->async_tmp)
+		return;
+	gfx_tex_read_async(t->real, face, level, t->async_tmp, pitch);
+	qasync_lock(t);
+	memcpy(t->async_buf[slot], t->async_tmp, t->async_size);
+	qasync_unlock(t);
 }
 
 void gfxq_call_result(GfxqCall *c, int result)
@@ -607,8 +653,9 @@ static void run_batch(Batch *b)
 			QTex *q = *(QTex *const *)body;
 			if (q->real)
 				gfx_tex_destroy(q->real);
-			for (int i = 0; i < 3; ++i)
-				free(q->async[i]);
+			for (uint32_t i = 0; i < QASYNC_PROBES; ++i)
+				free(q->async_buf[i]);
+			free(q->async_tmp);
 			free(q);
 			break;
 		}
@@ -630,7 +677,7 @@ static void run_batch(Batch *b)
 		case OP_TEX_READ_ASYNC: {
 			const TexUp *r = (const TexUp *)body;
 			if (r->t->real)
-				run_async_read(r->t, r->face, r->level,
+				run_async_read(r->t, r->x, r->face, r->level,
 					       r->pitch);
 			break;
 		}
@@ -675,27 +722,37 @@ static void run_batch(Batch *b)
 			gfx_fx_set((const char *)(body + 4), v);
 			break;
 		}
-		case OP_PRESENT:
+		case OP_PRESENT: {
+			struct present_op p;
+
+			memcpy(&p, body, sizeof(p));
+			gfxq_present_tag = p.tag;
+			gfxq_present_at_ns = p.at_ns;
 #if defined(__SWITCH__)
-		{
-			/*
-			 * held to 30 or not (adapt_interval), on the window;
-			 * present time is not work
-			 */
-			uint64_t t = gfx_now_ns();
-			if (g_interval_want != g_interval_have)
-				g_interval_have = g_interval_want,
-				gfx_nx_swap_interval((int)g_interval_have);
-			gfx_present(real_tex(*(GfxTex *const *)body));
-			g_rt_present_all += gfx_now_ns() - t;
-		}
+			{
+				/*
+				 * held to 30 or not (adapt_interval), on the
+				 * window; present time is not work
+				 */
+				uint64_t t = gfx_now_ns();
+
+				if (g_interval_want != g_interval_have)
+					g_interval_have = g_interval_want,
+					gfx_nx_swap_interval(
+						(int)g_interval_have);
+				gfx_present(real_tex(p.bb));
+				g_rt_present_all += gfx_now_ns() - t;
+			}
 #else
-			gfx_present(real_tex(*(GfxTex *const *)body));
+			gfx_present(real_tex(p.bb));
 #endif
+			gfxq_present_tag = 0;
+			gfxq_present_at_ns = 0;
 			g_ran_present = 1;
 			plat_atomic_add32(&g_presents_done, 1);
 			plat_wake_all32(&g_presents_done);
 			break;
+		}
 		case OP_SET_SYNC_PIPELINES:
 			gfx_set_sync_pipelines(*(const int *)body);
 			break;
@@ -714,6 +771,31 @@ static void run_batch(Batch *b)
 		}
 		case OP_CHARS_DRAW:
 			run_chars(body);
+			break;
+		case OP_WORLD_DRAW:
+			run_world(body);
+			break;
+		case OP_LAMPS: {
+			uint32_t n = *(const uint32_t *)body;
+
+			gfx_lamps(n ? (const GfxWorldLight *)(body + 16) : NULL,
+				  n);
+			break;
+		}
+		case OP_SHADOW_BEGIN:
+			run_shadow_begin(body);
+			break;
+		case OP_SET_FIXED_LIGHT:
+			gfx_set_fixed_light(*(const int *)body);
+			break;
+		case OP_SET_WEATHER:
+			gfx_set_weather(*(const int *)body);
+			break;
+		case OP_GI_FRAME:
+			run_gi_frame(body);
+			break;
+		case OP_WORLD_TIME:
+			gfx_world_time(*(const int *)body);
 			break;
 		}
 #if defined(__SWITCH__)
@@ -767,11 +849,9 @@ static void consume(uint32_t t)
 		plat_atomic_add32(&g_tail, 1);
 		plat_wake_all32(&g_tail);
 		/*
-		 * Shrink one grown for a large texture upload. Kept at that
-		 * size, the batches held 51 MB after a long session
-		 * (heap_sites.c, on the Switch).
+		 * Shrink one grown for a large texture upload so recycled
+		 * batches do not retain tens of megabytes for the whole run.
 		 */
-#if defined(__SWITCH__)
 		if (b->cap > FLUSH_BYTES * 4) {
 			uint8_t *p = (uint8_t *)malloc(FLUSH_BYTES * 2);
 			if (p) {
@@ -779,7 +859,6 @@ static void consume(uint32_t t)
 				b->p = p, b->cap = FLUSH_BYTES * 2;
 			}
 		}
-#endif
 		if (g_fhead - g_ftail < NSLOTS) {
 			g_free[g_fhead % NSLOTS] = b;
 			plat_atomic_add32(&g_fhead, 1);
@@ -799,7 +878,8 @@ static void render_thread(void *unused)
 #endif
 	for (;;) {
 		uint32_t t = g_tail;
-		while (g_head == t)
+
+		while (plat_atomic_add32(&g_head, 0) == t)
 			plat_wait32(&g_head, t);
 		consume(t);
 	}
@@ -1029,32 +1109,51 @@ void gfxq_tex_read_async(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 	QTex *q = (QTex *)t;
 	if (!q)
 		return;
+	if (!g_threaded) {
+		drain();
+		gfx_tex_read_async(real_tex(t), face, level, dst, pitch);
+		return;
+	}
 	uint32_t key = face << 16 | level, lh = level_dim(q->h, level);
 	uint32_t size = (uint32_t)((size_t)pitch *
 				   (fmt_block(q->fmt) ? (lh + 3) / 4 : lh));
-	uint32_t pub = q->async_pub;
-	if (!g_threaded || !pub || q->async_key != key ||
-	    q->async_size != size) {
-		/*
-		 * First read of this level (or no thread): run in place as the
-		 * back end would, once the render thread is done with any
-		 * queued read of the old one, which fills these buffers.
-		 */
-		drain();
-		for (int i = 0; i < 3; ++i)
-			free(q->async[i]), q->async[i] = NULL;
-		q->async_key = key, q->async_size = size, q->async_pub = 0;
-		gfxq_tex_read(
-			t, face, level, dst,
-			pitch); /* waits: the first answer is a real one */
-		q->async[0] = (uint8_t *)malloc(size);
-		memcpy(q->async[0], dst, size);
-		q->async_pub = 1;
+
+	if (q->async_frame != g_presents_sent) {
+		q->async_frame = g_presents_sent;
+		q->async_count = 0;
+	}
+	uint32_t slot = q->async_count++;
+
+	if (slot >= QASYNC_PROBES) {
+		gfxq_tex_read(t, face, level, dst, pitch);
 		return;
 	}
-	memcpy(dst, q->async[pub - 1], size);
+	if (q->async_key != key || q->async_size != size) {
+		drain();
+		for (uint32_t i = 0; i < QASYNC_PROBES; ++i) {
+			free(q->async_buf[i]);
+			q->async_buf[i] = NULL;
+			q->async_ready[i] = 0;
+		}
+		free(q->async_tmp);
+		q->async_tmp = NULL;
+		q->async_key = key;
+		q->async_size = size;
+	}
+	if (!q->async_ready[slot]) {
+		gfxq_tex_read(t, face, level, dst, pitch);
+		q->async_buf[slot] = (uint8_t *)malloc(size);
+		if (q->async_buf[slot]) {
+			memcpy(q->async_buf[slot], dst, size);
+			q->async_ready[slot] = 1;
+		}
+		return;
+	}
+	qasync_lock(q);
+	memcpy(dst, q->async_buf[slot], size);
+	qasync_unlock(q);
 	TexUp *r = (TexUp *)rec(OP_TEX_READ_ASYNC, sizeof *r);
-	*r = (TexUp){ q, face, level, 0, 0, 0, 0, pitch };
+	*r = (TexUp){ q, face, level, slot, 0, 0, 0, pitch };
 	done();
 }
 
@@ -1074,15 +1173,12 @@ void gfxq_set_targets(GfxTex *color, uint32_t face, uint32_t level,
 	/*
 	 * d3d8.c sets the targets before every draw. The same targets again,
 	 * with only draws recorded since (draws don't change them), need no
-	 * command, which would also end a batch at every draw. Switch only;
-	 * elsewhere each is recorded.
+	 * command.
 	 */
-#if defined(__SWITCH__)
 	if (g_targets_valid && g_targets.color == color &&
 	    g_targets.depth == depth && g_targets.face == face &&
 	    g_targets.level == level)
 		return;
-#endif
 	uint8_t *p = (uint8_t *)rec(OP_SET_TARGETS, 2 * sizeof(void *) + 8);
 	g_targets.color = color, g_targets.depth = depth, g_targets.face = face,
 	g_targets.level = level;
@@ -1182,6 +1278,8 @@ static int same_state(const GfxDraw *a, const GfxDraw *b, size_t need)
 	    memcmp(&a->tex, &b->tex,
 		   offsetof(GfxDraw, data) - offsetof(GfxDraw, tex)))
 		return 0;
+	if (a->u_gen)
+		return 1;
 	/*
 	 * u within need, minus the blocks where both have the same version
 	 * (u_ver is in the heads, so equal heads mean equal versions).
@@ -1347,6 +1445,7 @@ static void count_vertex_copy(const void *p, size_t n)
  * thread runs draws in recorded order, so the two agree.
  */
 typedef char u_pieces_fit[(sizeof(GfxU) + U_PIECE - 1) / U_PIECE <= 64 ? 1 : -1];
+#if defined(__SWITCH__)
 static GfxU g_u_shadow;
 static int g_u_shadow_ok;
 /*
@@ -1417,16 +1516,16 @@ static size_t u_delta(const GfxDraw *d, size_t need, uint64_t *mask)
 			differs = x != 0;
 		} else
 			differs = memcmp(a + at, b + at, len) != 0;
-#if !defined(__SWITCH__)
-		differs =
-			1; /* (measured on the Switch alone: elsewhere every piece is sent, as before) */
-#endif
 		if (!g_u_shadow_ok || differs)
 			m |= 1ull << i, bytes += len;
 	}
 	*mask = m;
 	return bytes;
 }
+#else
+static uint64_t g_u_shadow_gen;
+static size_t g_u_shadow_need;
+#endif
 
 static void record_draw(const GfxDraw *d)
 {
@@ -1434,7 +1533,21 @@ static void record_draw(const GfxDraw *d)
 	       tail = sizeof(GfxDraw) - offsetof(GfxDraw, tex);
 	size_t data_bytes[GFX_NSTREAMS] = { 0 }, idx_bytes = 0;
 	uint64_t umask;
-	size_t usent = u_delta(d, need, &umask);
+	size_t usent;
+#if defined(__SWITCH__)
+	usent = u_delta(d, need, &umask);
+#else
+	if (d->u_gen && d->u_gen == g_u_shadow_gen && g_u_shadow_need >= need) {
+		umask = 0;
+		usent = 0;
+		g_u_known += need;
+	} else {
+		size_t np = (need + U_PIECE - 1) / U_PIECE;
+
+		umask = np >= 64 ? ~0ull : ((1ull << np) - 1ull);
+		usent = need;
+	}
+#endif
 	size_t off = ALIGN16(sizeof(DrawRec) + usent);
 	size_t tail_off = off;
 	off = ALIGN16(off + tail);
@@ -1461,6 +1574,7 @@ static void record_draw(const GfxDraw *d)
 	r->need = (uint32_t)need, r->tail_off = (uint32_t)tail_off;
 	g_u_bytes += usent + tail;
 	r->umask = umask;
+#if defined(__SWITCH__)
 	{
 		uint8_t *dst = body + sizeof(DrawRec);
 		for (size_t at = 0, i = 0; at < need; at += U_PIECE, ++i)
@@ -1483,6 +1597,13 @@ static void record_draw(const GfxDraw *d)
 			else if (g_uv_block[k].at < need)
 				g_shadow_ver[k] = 0;
 	}
+#else
+	if (usent) {
+		memcpy(body + sizeof(DrawRec), &d->u, need);
+		g_u_shadow_gen = d->u_gen;
+		g_u_shadow_need = d->u_gen ? need : 0;
+	}
+#endif
 	memcpy(body + tail_off, &d->tex, tail);
 	for (int s = 0; s < GFX_NSTREAMS; ++s) {
 		r->data_off[s] = 0;
@@ -1561,14 +1682,403 @@ static void run_chars(const uint8_t *body)
 	gfx_chars_draw(&f);
 }
 
-void gfxq_fx_set(const char *key, float v)
+/*
+ * Scene renderer zone batch (gfx_world_draw): copies the frame header,
+ * instances, items, and point lights. Handles are resolved on the render
+ * thread, preserving NULL textures for untextured submeshes.
+ */
+int gfxq_world_draw(const GfxWorldFrame *f)
 {
-	size_t n = strlen(key) + 1;
-	uint8_t *p = (uint8_t *)rec(OP_FX_SET, 4 + n);
-	memcpy(p, &v, 4);
-	memcpy(p + 4, key, n);
+	uint32_t ninst, nlight;
+	size_t hz, inz, itz, lz;
+	uint8_t *p;
+	GfxWorldFrame hdr;
+
+	if (!f || !f->nitem || !f->item)
+		return 0;
+	ninst = f->inst ? f->ninst : 0;
+	nlight = f->light ? f->nlight : 0;
+	hz = ALIGN16(sizeof(*f));
+	inz = ALIGN16((size_t)ninst * sizeof(GfxWorldInst));
+	itz = ALIGN16((size_t)f->nitem * sizeof(GfxWorldItem));
+	lz = (size_t)nlight * sizeof(GfxWorldLight);
+	p = (uint8_t *)rec(OP_WORLD_DRAW, hz + inz + itz + lz);
+	hdr = *f;
+	hdr.ninst = ninst;
+	hdr.nlight = nlight;
+	hdr.inst = NULL;
+	hdr.item = NULL;
+	hdr.light = NULL;
+	memcpy(p, &hdr, sizeof(hdr));
+	if (ninst)
+		memcpy(p + hz, f->inst, (size_t)ninst * sizeof(GfxWorldInst));
+	memcpy(p + hz + inz, f->item, (size_t)f->nitem * sizeof(GfxWorldItem));
+	if (nlight)
+		memcpy(p + hz + inz + itz, f->light, lz);
+	done();
+	return 1;
+}
+
+static void run_world(const uint8_t *body)
+{
+	GfxWorldFrame f;
+	size_t hz, inz, itz;
+	GfxWorldItem *it;
+
+	memcpy(&f, body, sizeof(f));
+	hz = ALIGN16(sizeof(f));
+	inz = ALIGN16((size_t)f.ninst * sizeof(GfxWorldInst));
+	itz = ALIGN16((size_t)f.nitem * sizeof(GfxWorldItem));
+	f.inst = f.ninst ? (const GfxWorldInst *)(body + hz) : NULL;
+	it = (GfxWorldItem *)(uintptr_t)(body + hz + inz);
+	for (uint32_t i = 0; i < f.nitem; ++i) {
+		it[i].vb = real_buf(it[i].vb);
+		it[i].tex = real_tex(it[i].tex);
+	}
+	f.item = it;
+	f.light = f.nlight ? (const GfxWorldLight *)(body + hz + inz + itz) :
+			     NULL;
+	gfx_world_draw(&f);
+}
+
+void gfxq_lamps(const GfxWorldLight *l, uint32_t n)
+{
+	size_t bytes;
+	uint8_t *p;
+
+	if (!l)
+		n = 0;
+	bytes = (size_t)n * sizeof(GfxWorldLight);
+	p = (uint8_t *)rec(OP_LAMPS, 16 + bytes);
+	*(uint32_t *)p = n;
+	if (n)
+		memcpy(p + 16, l, bytes);
 	done();
 }
+
+struct shadow_rec {
+	uint32_t valid;
+	uint32_t has_chars;
+	uint32_t wz, iz;
+	uint32_t chz, cpz, csz, ciz;
+};
+
+void gfxq_shadow_begin(const GfxShadowFrame *f)
+{
+	int need_zone;
+	uint32_t nw, ni, cb = 0, cs = 0, ci = 0;
+	size_t hz, wz, iz, chz = 0, cpz = 0, csz = 0, ciz = 0, off;
+	uint8_t *p;
+	struct shadow_rec *r;
+	GfxShadowFrame sf;
+
+	if (!f) {
+		r = (struct shadow_rec *)rec(OP_SHADOW_BEGIN, sizeof(*r));
+		memset(r, 0, sizeof(*r));
+		done();
+		return;
+	}
+	need_zone = f->redraw >= 0 || f->redraw_mask != 0;
+	nw = need_zone && f->world ? f->nworld : 0;
+	ni = need_zone && f->item ? f->nitem : 0;
+	hz = ALIGN16(sizeof(*r) + sizeof(sf));
+	wz = ALIGN16((size_t)nw * 64);
+	iz = ALIGN16((size_t)ni * sizeof(GfxWorldItem));
+	if (f->chars) {
+		chz = ALIGN16(sizeof(GfxCharFrame));
+		cb = f->chars->palette ? f->chars->nbones : 0;
+		cs = f->chars->state ? f->chars->nstate : 0;
+		ci = f->chars->item ? f->chars->nitem : 0;
+		cpz = ALIGN16((size_t)cb * 64);
+		csz = ALIGN16((size_t)cs * sizeof(GfxCharState));
+		ciz = (size_t)ci * sizeof(GfxCharItem);
+	}
+	p = (uint8_t *)rec(OP_SHADOW_BEGIN,
+			   hz + wz + iz + chz + cpz + csz + ciz);
+	r = (struct shadow_rec *)p;
+	r->valid = 1;
+	r->has_chars = f->chars != NULL;
+	r->wz = (uint32_t)wz;
+	r->iz = (uint32_t)iz;
+	r->chz = (uint32_t)chz;
+	r->cpz = (uint32_t)cpz;
+	r->csz = (uint32_t)csz;
+	r->ciz = (uint32_t)ciz;
+	sf = *f;
+	sf.nworld = nw;
+	sf.nitem = ni;
+	sf.world = NULL;
+	sf.item = NULL;
+	sf.chars = NULL;
+	memcpy(p + sizeof(*r), &sf, sizeof(sf));
+	off = hz;
+	if (nw)
+		memcpy(p + off, f->world, (size_t)nw * 64);
+	off += wz;
+	if (ni)
+		memcpy(p + off, f->item, (size_t)ni * sizeof(GfxWorldItem));
+	off += iz;
+	if (f->chars) {
+		GfxCharFrame cf = *f->chars;
+
+		cf.nbones = cb;
+		cf.nstate = cs;
+		cf.nitem = ci;
+		cf.nenv = 0;
+		cf.palette = NULL;
+		cf.state = NULL;
+		cf.item = NULL;
+		cf.env = NULL;
+		memcpy(p + off, &cf, sizeof(cf));
+		off += chz;
+		if (cb)
+			memcpy(p + off, f->chars->palette, (size_t)cb * 64);
+		off += cpz;
+		if (cs)
+			memcpy(p + off, f->chars->state,
+			       (size_t)cs * sizeof(GfxCharState));
+		off += csz;
+		if (ci)
+			memcpy(p + off, f->chars->item, ciz);
+	}
+	done();
+}
+
+static void run_shadow_begin(const uint8_t *body)
+{
+	const struct shadow_rec *r = (const struct shadow_rec *)body;
+	GfxShadowFrame f;
+	GfxCharFrame cf;
+	size_t off;
+
+	if (!r->valid) {
+		gfx_shadow_begin(NULL);
+		return;
+	}
+	memcpy(&f, body + sizeof(*r), sizeof(f));
+	off = ALIGN16(sizeof(*r) + sizeof(f));
+	if (f.nworld)
+		f.world = (const float *)(body + off);
+	off += r->wz;
+	if (f.nitem) {
+		GfxWorldItem *zit = (GfxWorldItem *)(uintptr_t)(body + off);
+
+		for (uint32_t i = 0; i < f.nitem; ++i) {
+			zit[i].vb = real_buf(zit[i].vb);
+			zit[i].tex = real_tex(zit[i].tex);
+		}
+		f.item = zit;
+	}
+	off += r->iz;
+	if (r->has_chars) {
+		memcpy(&cf, body + off, sizeof(cf));
+		off += r->chz;
+		if (cf.nbones)
+			cf.palette = (const float *)(body + off);
+		off += r->cpz;
+		if (cf.nstate)
+			cf.state = (const GfxCharState *)(body + off);
+		off += r->csz;
+		if (cf.nitem) {
+			GfxCharItem *cit =
+				(GfxCharItem *)(uintptr_t)(body + off);
+
+			for (uint32_t i = 0; i < cf.nitem; ++i) {
+				cit[i].vb = real_buf(cit[i].vb);
+				cit[i].uv = real_buf(cit[i].uv);
+				cit[i].ib = real_buf(cit[i].ib);
+				cit[i].tex = real_tex(cit[i].tex);
+				cit[i].env = 0;
+				cit[i].env_tex = NULL;
+			}
+			cf.item = cit;
+		}
+		f.chars = &cf;
+	}
+	gfx_shadow_begin(&f);
+}
+
+void gfxq_set_fixed_light(int fixed)
+{
+	*(int *)rec(OP_SET_FIXED_LIGHT, sizeof(int)) = fixed;
+	done();
+}
+
+void gfxq_set_weather(int weather)
+{
+	*(int *)rec(OP_SET_WEATHER, sizeof(int)) = weather;
+	done();
+}
+
+static void gi_zone_call(GfxqCall *c)
+{
+	const GfxGiZone *z = (const GfxGiZone *)c->p[0];
+
+	if (!z) {
+		gfx_gi_zone(NULL);
+	} else {
+		GfxGiZone tmp = *z;
+		GfxWorldItem *it = NULL;
+
+		if (tmp.nitem && tmp.item) {
+			it = (GfxWorldItem *)malloc((size_t)tmp.nitem *
+						    sizeof(*it));
+			if (it) {
+				memcpy(it, tmp.item,
+				       (size_t)tmp.nitem * sizeof(*it));
+				for (uint32_t i = 0; i < tmp.nitem; ++i) {
+					it[i].vb = real_buf(it[i].vb);
+					it[i].tex = real_tex(it[i].tex);
+				}
+				tmp.item = it;
+			} else {
+				tmp.nitem = 0;
+				tmp.item = NULL;
+			}
+		}
+		gfx_gi_zone(&tmp);
+		free(it);
+	}
+	gfxq_call_done(c);
+}
+
+void gfxq_gi_zone(const GfxGiZone *z)
+{
+	GfxqCall c = { gi_zone_call, { (void *)z } };
+
+	call_wait(&c);
+}
+
+void gfxq_gi_frame(const GfxGiFrame *f)
+{
+	uint32_t nl;
+	size_t hz, lz;
+	uint8_t *p;
+	GfxGiFrame hdr;
+
+	if (!f) {
+		p = (uint8_t *)rec(OP_GI_FRAME, 16);
+		*(uint32_t *)p = 0;
+		done();
+		return;
+	}
+	nl = f->light ? f->nlight : 0;
+	hz = ALIGN16(16 + sizeof(hdr));
+	lz = (size_t)nl * sizeof(GfxWorldLight);
+	p = (uint8_t *)rec(OP_GI_FRAME, hz + lz);
+	*(uint32_t *)p = 1;
+	hdr = *f;
+	hdr.nlight = nl;
+	hdr.light = NULL;
+	memcpy(p + 16, &hdr, sizeof(hdr));
+	if (nl)
+		memcpy(p + hz, f->light, lz);
+	done();
+}
+
+static void run_gi_frame(const uint8_t *body)
+{
+	GfxGiFrame f;
+	size_t hz;
+
+	if (!*(const uint32_t *)body) {
+		gfx_gi_frame(NULL);
+		return;
+	}
+	memcpy(&f, body + 16, sizeof(f));
+	hz = ALIGN16(16 + sizeof(f));
+	f.light = f.nlight ? (const GfxWorldLight *)(body + hz) : NULL;
+	gfx_gi_frame(&f);
+}
+
+void gfxq_world_time(int pass)
+{
+	*(int *)rec(OP_WORLD_TIME, sizeof(int)) = pass;
+	done();
+}
+
+static void rt_supported_call(GfxqCall *c)
+{
+	c->result = gfx_rt_supported();
+	gfxq_call_done(c);
+}
+
+int gfxq_rt_supported(void)
+{
+	GfxqCall c = { rt_supported_call };
+
+	call_wait(&c);
+	return c.result;
+}
+
+static void fx_set_call(GfxqCall *c)
+{
+	float v;
+
+	memcpy(&v, &c->u[0], 4);
+	gfx_fx_set((const char *)c->p[0], v);
+	gfxq_call_done(c);
+}
+
+static void fx_default_call(GfxqCall *c)
+{
+	float v;
+
+	memcpy(&v, &c->u[0], 4);
+	gfx_fx_default((const char *)c->p[0], v);
+	gfxq_call_done(c);
+}
+
+static void drain_user_call(GfxqCall *c)
+{
+	c->user_fn(c->p[0]);
+	gfxq_call_done(c);
+}
+
+void gfxq_drain_call(void (*fn)(void *), void *arg)
+{
+	if (!g_threaded) {
+		drain();
+		fn(arg);
+		return;
+	}
+	GfxqCall c = { .fn = drain_user_call, .user_fn = fn, .p = { arg } };
+
+	call_wait(&c);
+}
+
+void gfxq_fx_set(const char *key, float v)
+{
+	/*
+	 * Keep the per-frame zone-in veil async; every other setting syncs so
+	 * immediate gfx_fx_get / menu save reads back the new value.
+	 */
+	if (g_threaded && strcmp(key, "scene_veil") == 0) {
+		size_t n = strlen(key) + 1;
+		uint8_t *p = (uint8_t *)rec(OP_FX_SET, 4 + n);
+
+		memcpy(p, &v, 4);
+		memcpy(p + 4, key, n);
+		done();
+		return;
+	}
+	GfxqCall c = { .fn = fx_set_call, .p = { (void *)key } };
+
+	memcpy(&c.u[0], &v, 4);
+	call_wait(&c);
+}
+
+void gfxq_fx_default(const char *key, float v)
+{
+	GfxqCall c = { .fn = fx_default_call, .p = { (void *)key } };
+
+	memcpy(&c.u[0], &v, 4);
+	call_wait(&c);
+}
+
+void (*gfxq_present_main_hook)(void);
+uint32_t gfxq_present_tag;
+uint64_t gfxq_present_at_ns;
 
 static void profile_line(void)
 {
@@ -1692,12 +2202,14 @@ static void adapt_interval(uint64_t enter, uint64_t leave)
 }
 #endif
 
-void gfxq_present(GfxTex *backbuffer)
+static void present_enqueue(GfxTex *backbuffer, uint32_t tag, uint64_t at_ns)
 {
 #if defined(__SWITCH__)
 	uint64_t enter = gfx_now_ns();
 #endif
-	*(GfxTex **)rec(OP_PRESENT, sizeof(void *)) = backbuffer;
+	struct present_op p = { backbuffer, tag, at_ns };
+
+	memcpy(rec(OP_PRESENT, sizeof(p)), &p, sizeof(p));
 	flush();
 	if (!g_threaded)
 		return;
@@ -1705,7 +2217,7 @@ void gfxq_present(GfxTex *backbuffer)
 	uint64_t t0 = gfx_now_ns();
 	int said = 0;
 	for (;;) {
-		uint32_t d = g_presents_done;
+		uint32_t d = plat_atomic_add32(&g_presents_done, 0);
 		if (g_presents_sent - d <= AHEAD)
 			break;
 		plat_wait32_ms(&g_presents_done, d, 500);
@@ -1714,9 +2226,11 @@ void gfxq_present(GfxTex *backbuffer)
 			rt_log("[recomp] gfx: Present has waited 3 s for the render thread (head %u tail %u)\n",
 			       g_head, g_tail);
 	}
-	g_wait_pace_ns += gfx_now_ns() - t0;
-	g_game_wait_all += gfx_now_ns() - t0;
-	gfx_trace.queue_ns = g_game_wait_all;
+	uint64_t waited = gfx_now_ns() - t0;
+
+	g_wait_pace_ns += waited;
+	g_game_wait_all += waited;
+	GFX_TRACE_ADD64(&gfx_trace.queue_ns, waited);
 #if defined(__SWITCH__)
 	adapt_interval(enter, gfx_now_ns());
 	{
@@ -1751,6 +2265,23 @@ void gfxq_present(GfxTex *backbuffer)
 #endif
 	if (gfx_profiling)
 		profile_line();
+}
+
+void gfxq_present(GfxTex *backbuffer)
+{
+	uint32_t tag = gfx_present_tag;
+	uint64_t at_ns = gfx_present_at_ns;
+
+	gfx_present_tag = 0;
+	gfx_present_at_ns = 0;
+	if (gfxq_present_main_hook)
+		gfxq_present_main_hook();
+	present_enqueue(backbuffer, tag, at_ns);
+}
+
+void gfxq_present_worker(GfxTex *backbuffer, uint32_t tag, uint64_t at_ns)
+{
+	present_enqueue(backbuffer, tag, at_ns);
 }
 
 static void finish_call(GfxqCall *c)

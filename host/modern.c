@@ -55,6 +55,9 @@
 #include "frame.h"
 #include "frametrace.h"
 #include "gfx.h"
+#if FFXI_MODERN && !defined(FFXI_WII)
+#include "gil_input.h"
+#endif
 #include "../runtime/portable/gfx/gfx_queue.h" /* -DGFX_QUEUE: the calls go through the render queue */
 #include "gthread.h"
 #include "gwin.h"
@@ -533,10 +536,18 @@ static void list_set(List *l, int i)
  * Graphics' Overall Quality: the scene renderer's settings at each level. The
  * older effects' lighting is off under it.
  * - Low: lit per vertex; no shadows, lamps, occlusion or post effects.
- * - Medium: lit per pixel into a float target, soft sun shadows (Low taps),
- *   lamps with two shadowed, occlusion low, highlights, shafts and bloom.
+ * - Medium: lit per pixel into a float target, hard sun shadows (3 x 1536,
+ *   no character layers), lamps with two shadowed, occlusion low,
+ *   highlights, shafts and bloom.
  * - Max: everything at its highest, as in tools/replay/showcase-fx.txt.
+ * - Classic: the game as it shipped. The original renderer, with every added
+ *   effect off (CLASSIC_OFF too).
  * Any other mix is Custom.
+ *
+ * QUALITY_KEYS are compared to find the level. TUNING_KEYS are set by a level
+ * but not compared: they have no row, and an older settings file may not
+ * name them. quality_fill gives a matched level's tuning to the keys the file
+ * leaves out.
  */
 static const char *const QUALITY_KEYS[] = { "scene",
 					    "scene_hdr",
@@ -563,32 +574,116 @@ static const char *const QUALITY_KEYS[] = { "scene",
 					    "shadow",
 					    "rays",
 					    "bloom" };
+enum { NTUNING_KEYS = 7 };
+static const char *const TUNING_KEYS[NTUNING_KEYS] = {
+	"scene_shadow_cascades", "scene_shadow_band", "scene_shadow_roll",
+	"scene_shadow_fine",	 "scene_ao_res",      "scene_gi_rate",
+	"upscale_native"
+};
 enum {
 	NQUALITY_KEYS = sizeof QUALITY_KEYS / sizeof QUALITY_KEYS[0],
-	NQUALITY = 3,
+	NQUALITY = 4,
+	/* listed first in the menu, but kept after Max here */
+	CLASSIC = 3,
+	TUNING_ROLL = 2,
 };
 static const float QUALITY[NQUALITY][NQUALITY_KEYS] = {
 	{ 1, 0, 0, 0, 0, 1, 2048, 0, 0, 0, 2, 0, 1,
 	  0, 0, 0, 0, 0, 0, 0,	  0, 0, 0, 0, 0 }, /* Low */
-	{ 2, 1, 1, 1, 1, 1, 2048, 1, 2, 0, 2, 1, 1,
+	{ 2, 1, 1, 1, 1, 0, 1536, 1, 2, 0, 2, 1, 1,
 	  1, 1, 1, 0, 1, 0, 0,	  0, 0, 0, 0, 0 }, /* Medium */
 	{ 2, 1, 1, 1, 1, 2, 2048, 1, 4, 1, 2, 1, 2,
 	  1, 1, 1, 1, 1, 0, 0,	  0, 0, 0, 0, 0 }, /* Max */
+	{ 0, 0, 0, 0, 1, 2, 2048, 0, 4, 0, 2, 0, 1,
+	  0, 0, 0, 0, 0, 0, 0,	  0, 0, 0, 0, 0 }, /* Classic */
 };
+static const float TUNING[NQUALITY][NTUNING_KEYS] = {
+	{ 4, 1, 0, 0.004f, 2, 0, 0 }, /* Low */
+	{ 3, 0, 3, 0.008f, 2, 0, 0 }, /* Medium */
+	{ 4, 1, 3, 0.004f, 2, 0, 0 }, /* Max */
+	{ 4, 1, 0, 0.004f, 2, 0, 0 }, /* Classic */
+};
+
+/*
+ * Added effects outside the levels' keys. Classic turns them off, and the
+ * other levels put back the ones that are on by default (gfx_fx.c).
+ */
+enum { NCLASSIC_OFF = 8 };
+static const struct {
+	const char *key;
+	float on;
+} CLASSIC_OFF[NCLASSIC_OFF] = {
+	{ "sharpen", 0.3f },	     { "grade", 1.0f },	     { "aa", 1.0f },
+	{ "water", 1.0f },	     { "fog_volume", 1.0f }, { "grass", 0.0f },
+	{ "scene_lamp_glow", 0.0f }, { "upscale", 0.0f },
+};
+
+/* Medium as older builds saved it: 4 x 2048 maps, Low soft taps. */
+static const float OLD_MEDIUM[NQUALITY_KEYS] = { 2, 1, 1, 1, 1, 1, 2048, 1, 2,
+						 0, 2, 1, 1, 1, 1, 1,	 0, 1,
+						 0, 0, 0, 0, 0, 0, 0 };
+
+/* Roll 3 needs every cascade drawable in one frame; elsewhere roll 0. */
+static float tuning(int q, int i)
+{
+	if (i == TUNING_ROLL && !gfx_shadow_multi)
+		return 0.0f;
+	return TUNING[q][i];
+}
+
+static int quality_is(const float *v)
+{
+	for (int i = 0; i < NQUALITY_KEYS; ++i)
+		if (fabsf(gfx_fx_get(QUALITY_KEYS[i]) - v[i]) >
+		    1e-3f * (v[i] > 1 ? v[i] : 1))
+			return 0;
+	return 1;
+}
+
+static int classic_off(void)
+{
+	for (int i = 0; i < NCLASSIC_OFF; ++i)
+		if (gfx_fx_get(CLASSIC_OFF[i].key) != 0.0f)
+			return 0;
+	return 1;
+}
 
 /* The level the settings are at, or NQUALITY (Custom) for none. */
 static int quality_now(void)
 {
-	for (int q = 0; q < NQUALITY; ++q) {
-		int i = 0;
-		while (i < NQUALITY_KEYS &&
-		       fabsf(gfx_fx_get(QUALITY_KEYS[i]) - QUALITY[q][i]) <=
-			       1e-3f * (QUALITY[q][i] > 1 ? QUALITY[q][i] : 1))
-			++i;
-		if (i == NQUALITY_KEYS)
+	for (int q = 0; q < NQUALITY; ++q)
+		if (quality_is(QUALITY[q]) && (q != CLASSIC || classic_off()))
 			return q;
-	}
 	return NQUALITY;
+}
+
+static void fx_put(const char *key, float v);
+
+/*
+ * Once the renderer is up: a settings file at a level gets that level's
+ * tuning for the keys it does not name. An older file's Medium takes
+ * today's Medium. The file keeps its old values until the next save.
+ */
+static void quality_fill(void)
+{
+	int q = quality_now();
+
+	if (q == NQUALITY && quality_is(OLD_MEDIUM)) {
+		int was = g_fx_touched;
+
+		q = 1;
+		for (int i = 0; i < NQUALITY_KEYS; ++i)
+			if (fabsf(gfx_fx_get(QUALITY_KEYS[i]) - QUALITY[q][i]) >
+			    1e-3f)
+				fx_put(QUALITY_KEYS[i], QUALITY[q][i]);
+		g_fx_touched = was;
+		fprintf(stderr,
+			"[modern] Overall Quality: an older Medium, set to today's\n");
+	}
+	if (q == NQUALITY)
+		return;
+	for (int i = 0; i < NTUNING_KEYS; ++i)
+		gfx_fx_default(TUNING_KEYS[i], tuning(q, i));
 }
 
 static float get(const Row *r)
@@ -600,17 +695,15 @@ static float get(const Row *r)
 	const List *l = list_of(r->key);
 	if (l)
 		return (float)list_at(l);
-	if (!strcmp(r->key, "@bg"))
-		return (float)g_bg;
 	if (!strcmp(r->key, "@mode"))
 		return (float)g_mode;
 	if (!strcmp(r->key,
 		    "@fps")) /* 2 is 30 fps, 1 is 60, else the cap; 0 none */
 	{
 		uint32_t d = g_setup.fps_divisor ? *g_setup.fps_divisor : 1u;
-		return d		 ? (float)d :
-		       g_setup.fps_limit ? (float)*g_setup.fps_limit :
-					   0.0f;
+		uint32_t n = g_setup.fps_limit ? *g_setup.fps_limit : 0u;
+		/* a cap of 60 (--fps-limit 60) shows as the 60 choice */
+		return d ? (float)d : n == 60u ? 1.0f : (float)n;
 	}
 	if (!strcmp(r->key, "@ui"))
 		return g_ui_aspect;
@@ -662,11 +755,9 @@ static void set(const Row *r, float v)
 		padmap_set(pmap_ctl(r->key), (int)v);
 	else if (l == &g_pad)
 		pad_set(atoi(r->key + 4), (int)v);
-	else if (l || !strcmp(r->key, "@bg") || !strcmp(r->key, "@mode")) {
+	else if (l || !strcmp(r->key, "@mode")) {
 		if (l)
 			list_set(l, (int)v);
-		else if (!strcmp(r->key, "@bg"))
-			g_bg = (int)v;
 		else
 			g_mode = (int)v;
 		if (l || !strcmp(r->key, "@mode"))
@@ -699,9 +790,20 @@ static void set(const Row *r, float v)
 	} else if (!strcmp(r->key, "@renderer")) {
 		fx_put("scene", v);
 	} else if (!strcmp(r->key, "@quality")) {
-		if ((int)v < NQUALITY) /* Custom: the settings as they are */
+		if ((int)v < NQUALITY) { /* Custom: the settings as they are */
 			for (int i = 0; i < NQUALITY_KEYS; ++i)
 				fx_put(QUALITY_KEYS[i], QUALITY[(int)v][i]);
+			for (int i = 0; i < NTUNING_KEYS; ++i)
+				fx_put(TUNING_KEYS[i], tuning((int)v, i));
+			for (int i = 0; i < NCLASSIC_OFF; ++i) {
+				float on = (int)v == CLASSIC ?
+						   0.0f :
+						   CLASSIC_OFF[i].on;
+
+				if ((int)v == CLASSIC || on)
+					fx_put(CLASSIC_OFF[i].key, on);
+			}
+		}
 	} else if (!strcmp(r->key, "@nameplates") ||
 		   !strcmp(r->key, "@nameplate_size")) {
 		if (r->key[10] == 's' && g_setup.nameplate_fix)
@@ -823,15 +925,19 @@ static const Row DISPLAY_ROWS[] = {
 	  0,
 	  0,
 	  "Keeps the menus in a box of this shape on a wide screen." },
-	{ "Background Resolution",
-	  "@bg",
+	{ "Render Scale",
+	  "render_scale",
 	  CHOICE,
-	  4,
-	  { "2048", "4096", "6144", "8192" },
-	  { 2048, 4096, 6144, 8192 },
+	  5,
+	  { "50%", "67%", "85%", "100%", "150%" },
+	  { 0.5f, 0.67f, 0.85f, 1.0f, 1.5f },
 	  0,
 	  0,
-	  "The size the world is drawn at before it fits the window. From the next start." },
+#ifdef __APPLE__
+	  "How many pixels the world is drawn with, against the window. Lower is faster. The menus stay sharp." },
+#else
+	  "How many pixels the world is drawn with, against the window. Lower is faster. The menus stay sharp. From the next start." },
+#endif
 	HEADER_ROW("Performance"),
 	{ "Frame Rate",
 	  "@fps",
@@ -861,12 +967,12 @@ static const Row GRAPHICS_ROWS[] = {
 	{ "Overall Quality",
 	  "@quality",
 	  CHOICE,
-	  4,
-	  { "Low", "Medium", "Max", "Custom" },
-	  { 0, 1, 2, 3 },
+	  5,
+	  { "Classic", "Low", "Medium", "Max", "Custom" },
+	  { CLASSIC, 0, 1, 2, NQUALITY },
 	  0,
 	  0,
-	  "Sets the renderer, shadows, lighting and post effects. Low is lightest; Max has everything on. Custom: as you set them." },
+	  "Sets the renderer, shadows, lighting and post effects. Classic is the game as it shipped, with nothing added. Low is lightest; Max has everything on. Custom: as you set them." },
 	{ "Renderer",
 	  "@renderer",
 	  CHOICE,
@@ -884,7 +990,7 @@ static const Row GRAPHICS_ROWS[] = {
 	  { 0, 1 },
 	  0,
 	  0,
-	  "Smooths the world's jagged edges." },
+	  "Smooths the world's jagged edges. Skipped while Temporal upscaling runs; it anti-aliases itself." },
 	{ "Texture Filtering",
 	  "aniso",
 	  CHOICE,
@@ -918,11 +1024,11 @@ static const Row GRAPHICS_ROWS[] = {
 	  "upscale",
 	  CHOICE,
 	  3,
-	  { "Off", "Spatial", "Temporal" },
+	  { "Off", "Spatial", "Temporal (beta)" },
 	  { 0, 1, 2 },
 	  0,
 	  0,
-	  "Draws the world at fewer pixels and makes it up to the window's with MetalFX. Temporal is sharper and smooths edges too." },
+	  "Draws the world at fewer pixels and fills in the rest with MetalFX. Works when Render Scale is under 100%. Temporal is sharper but new: thin posts can show dark specks." },
 #elif defined(_WIN32)
 	{ "Upscaling",
 	  "upscale",
@@ -934,21 +1040,15 @@ static const Row GRAPHICS_ROWS[] = {
 	  0,
 	  "Draws the world at fewer pixels and makes it up to the window's. FSR 4 on a Radeon RX 6000 or later, FSR 3.1 on other GPUs. From the next start." },
 #else
-    { "Upscaling", "upscale", CHOICE, 2, { "Off", "FSR 1" }, { 0, 1 }, 0, 0,
-        "Draws the world at fewer pixels and makes it up to the window's with FSR 1. From the next start." },
-#endif
-	{ "Render Scale",
-	  "upscale_scale",
+	{ "Upscaling",
+	  "upscale",
 	  CHOICE,
-	  3,
-	  { "Quality", "Balanced", "Performance" },
-	  { 0.77f, 0.67f, 0.5f },
+	  2,
+	  { "Off", "FSR 1" },
+	  { 0, 1 },
 	  0,
 	  0,
-#ifdef __APPLE__
-	  "How many pixels the world is drawn at before upscaling: Quality the most, Performance the fewest." },
-#else
-	  "How many pixels the world is drawn at before upscaling: Quality the most, Performance the fewest. From the next start." },
+	  "Draws the world at fewer pixels and makes it up to the window's with FSR 1. From the next start." },
 #endif
 	{ "Upscale Sharpening",
 	  "upscale_sharpen",
@@ -1067,18 +1167,18 @@ static const Row SHADOWS_ROWS[] = {
 	{ "Soft Quality",
 	  "shadow_soft_q",
 	  CHOICE,
-	  2,
-	  { "Low", "High" },
-	  { 1, 2 },
+	  3,
+	  { "Hard", "Low", "High" },
+	  { 0, 1, 2 },
 	  0,
 	  0,
-	  "How many samples a soft edge takes. Low is lightest on the GPU." },
+	  "How many samples a soft edge takes. Hard takes one and is lightest on the GPU." },
 	{ "Detail",
 	  "scene_shadow_size",
 	  CHOICE,
-	  3,
-	  { "Normal", "High", "Ultra" },
-	  { 2048, 4096, 8192 },
+	  5,
+	  { "Low", "Medium", "Normal", "High", "Ultra" },
+	  { 1024, 1536, 2048, 4096, 8192 },
 	  0,
 	  0,
 	  "Sharper shadows close up. Higher uses more video memory." },
@@ -1437,6 +1537,15 @@ static const Row WATER_ROWS[] = {
 	  0,
 	  0.5f,
 	  "How far the wind bends the grass. Still at the left." },
+	{ "Mog Garden",
+	  "grass_mog_garden",
+	  TOGGLE,
+	  2,
+	  { "ON", "OFF" },
+	  { 1, 0 },
+	  0,
+	  0,
+	  "Grass in your Mog Garden too." },
 };
 
 #endif
@@ -1694,7 +1803,9 @@ static void save_fx(void)
 
 /*
  * Writes the display values into the settings file. Their lines are rewritten
- * in place, the rest kept, and any missing ones added.
+ * in place, the rest kept, and any missing ones added. The background's
+ * lines (0003, 0004) are kept as they are and never added: the host sizes
+ * the world from the window (host64.c world_size), and never saves it.
  */
 static void save_display(void)
 {
@@ -1726,7 +1837,7 @@ static void save_display(void)
 			if (line[0] == '"' && !strncmp(line + 1, NAMES[i], 4) &&
 			    line[5] == '"')
 				k = i;
-		if (k < 0)
+		if (k < 0 || k == 2 || k == 3)
 			fputs(line, out);
 		else if (!written[k]) {
 			fprintf(out, "\"%s\"=dword:%08x%s", NAMES[k],
@@ -1740,7 +1851,7 @@ static void save_display(void)
 		fprintf(out,
 			"REGEDIT4\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI]\r\n");
 	for (int i = 0; i < 7; ++i)
-		if (!written[i])
+		if (!written[i] && i != 2 && i != 3)
 			fprintf(out, "\"%s\"=dword:%08x%s", NAMES[i],
 				(unsigned)v[i], crlf ? "\r\n" : "\n");
 	if (fclose(out) || !SDL_RenamePath(tmp, g_settings_reg))
@@ -1753,9 +1864,10 @@ static void save_display(void)
 
 static void save(void)
 {
+	/* keys put without a touch (quality_fill) wait for the next save */
 	if (g_fx_touched)
-		save_fx();
-	g_fx_touched = 0, g_nfx_keys = 0;
+		save_fx(), g_nfx_keys = 0;
+	g_fx_touched = 0;
 	if (g_host_touched && g_data_dir[0]) {
 		char path[1100];
 		join(g_data_dir, "modern.cfg", path, sizeof path);
@@ -3630,6 +3742,156 @@ static int pmap_key(int scancode, int down)
 		return held = 0, 1;
 	return 0;
 }
+
+#if FFXI_MODERN && !defined(FFXI_WII)
+/*
+ * Numeric keyboard input for the game's shared gil counter ("menu    moneyctr").
+ * Offsets match CTkMenuMng, CTkMenuCtrlData, CTkMoneyCtrl and rem4line.
+ */
+enum {
+	GIL_MGR_ACTIVE = 0x54, /* CTkMenuCtrlData* of the focused menu */
+	GIL_MGR_BLOCKED = 0xb4, /* 1 while menu input is blocked */
+	GIL_LOG_REM4 = 0x20, /* rem4line* inside the chat log handler */
+	GIL_REM4_EXPANDED = 0x48, /* non-zero when expanded chat log is up */
+	GIL_WIN_LAYOUT = 0x04, /* layout header (+0x46: 16-byte menu name) */
+	GIL_WIN_HANDLER = 0x0c, /* menu handler object (CTkMoneyCtrl*) */
+	GIL_WIN_STATE = 0x10, /* 0x0e while closing */
+	GIL_WIN_LOCKOUT = 0x56, /* frames remaining before menu accepts input */
+	GIL_WIN_CANCEL_ONLY = 0x5d, /* non-zero: only Cancel is accepted */
+	GIL_WIN_HIDDEN = 0x70, /* non-zero: window hidden/suspended */
+	GIL_LAYOUT_NAME = 0x46,
+	GIL_MONEY_WIN = 0x08, /* back-pointer to CTkMenuCtrlData* */
+	GIL_MONEY_STEP = 0x20, /* int32_t power of 10 (1..100000000) */
+	GIL_MONEY_MAX = 0x24, /* int32_t upper limit */
+	GIL_MONEY_VAL = 0x28, /* int32_t current gil value */
+};
+
+static struct gil_input g_gil;
+
+static int gil_mapped(uint32_t addr, uint32_t len)
+{
+	if (addr < 0x10000u || !len || (uint64_t)addr + len > 0xFFF00000ull)
+		return 0;
+	for (uint32_t p = addr & ~0xFFFu;; p += 0x1000u) {
+		if (!gwin_is_committed(p))
+			return 0;
+		if (p >= ((addr + len - 1u) & ~0xFFFu))
+			return 1;
+	}
+}
+
+static int gil_rem4_expanded(void)
+{
+	if (!gil_mapped(LOG_INST, 4u))
+		return 0;
+	uint32_t log = rd32(LOG_INST);
+
+	if (!gil_mapped(log, GIL_LOG_REM4 + 4u))
+		return 0;
+	uint32_t rem4 = rd32(log + GIL_LOG_REM4);
+
+	if (!gil_mapped(rem4, GIL_REM4_EXPANDED + 1u))
+		return 0;
+	return rd8(rem4 + GIL_REM4_EXPANDED) != 0;
+}
+
+static uint32_t gil_active(uint32_t *handler_out, int *blocked_out)
+{
+	if (blocked_out)
+		*blocked_out = 0;
+	if (!gil_mapped(MGR, GIL_MGR_BLOCKED + 1u))
+		return 0;
+	uint32_t win = rd32(MGR + GIL_MGR_ACTIVE);
+
+	if (!gil_mapped(win, GIL_WIN_HIDDEN + 1u))
+		return 0;
+	if (rd32(win + GIL_WIN_STATE) == 0xeu)
+		return 0;
+	uint32_t layout = rd32(win + GIL_WIN_LAYOUT);
+
+	if (!gil_mapped(layout, GIL_LAYOUT_NAME + 16u))
+		return 0;
+	if (memcmp(GUEST_PTR(layout + GIL_LAYOUT_NAME), "menu    moneyctr", 16))
+		return 0;
+	uint32_t handler = rd32(win + GIL_WIN_HANDLER);
+
+	if (!gil_mapped(handler, GIL_MONEY_VAL + 4u) ||
+	    rd32(handler + GIL_MONEY_WIN) != win)
+		return 0;
+	if (blocked_out)
+		*blocked_out = rd8(MGR + GIL_MGR_BLOCKED) == 1 ||
+			       rd8(win + GIL_WIN_HIDDEN) != 0 ||
+			       rd8(win + GIL_WIN_CANCEL_ONLY) != 0 ||
+			       (int16_t)rd16(win + GIL_WIN_LOCKOUT) > 0 ||
+			       gil_rem4_expanded();
+	if (handler_out)
+		*handler_out = handler;
+	return win;
+}
+
+static SDL_Keycode gil_resolved_key(SDL_Scancode sc, SDL_Keymod mod)
+{
+#if !defined(__SWITCH__) && !defined(__EMSCRIPTEN__) && !defined(FFXI_UWP)
+	return SDL_GetKeyFromScancode(sc, mod, false);
+#else
+	(void)sc;
+	(void)mod;
+	return SDLK_UNKNOWN;
+#endif
+}
+
+static void gil_sync(void)
+{
+	uint32_t handler = 0;
+	uint32_t win = gil_active(&handler, NULL);
+	int32_t val = win ? (int32_t)rd32(handler + GIL_MONEY_VAL) : 0;
+
+	gil_input_sync(&g_gil, win, val);
+}
+
+static int gil_event(const void *sdl_event)
+{
+	const SDL_Event *e = (const SDL_Event *)sdl_event;
+
+	switch (e->type) {
+	case SDL_EVENT_WINDOW_FOCUS_LOST:
+	case SDL_EVENT_KEY_UP:
+		return gil_input_event(&g_gil, e, 0, 0, 0, NULL, NULL, 0,
+				       SDLK_UNKNOWN, 0);
+	case SDL_EVENT_TEXT_INPUT:
+		if (!g_gil.eat_text)
+			return 0;
+		return gil_input_event(&g_gil, e, 0, 0, xi_chat_typing(), NULL,
+				       NULL, 0, SDLK_UNKNOWN, 0);
+	case SDL_EVENT_KEY_DOWN: {
+		uint32_t handler = 0;
+		int blocked = 0;
+		uint32_t win = gil_active(&handler, &blocked);
+
+		if (!win)
+			return gil_input_event(&g_gil, e, 0, 0,
+					       xi_chat_typing(), NULL, NULL, 0,
+					       SDLK_UNKNOWN, 0);
+		int32_t val = (int32_t)rd32(handler + GIL_MONEY_VAL);
+		int32_t step = (int32_t)rd32(handler + GIL_MONEY_STEP);
+		int32_t max = (int32_t)rd32(handler + GIL_MONEY_MAX);
+		int32_t old_val = val, old_step = step;
+		SDL_Keycode key = gil_resolved_key(e->key.scancode, e->key.mod);
+		int taken = gil_input_event(&g_gil, e, win, blocked,
+					    xi_chat_typing(), &val, &step, max,
+					    key, gil_input_numpad_always());
+
+		if (taken && (val != old_val || step != old_step)) {
+			wr32(handler + GIL_MONEY_VAL, (uint32_t)val);
+			wr32(handler + GIL_MONEY_STEP, (uint32_t)step);
+		}
+		return taken;
+	}
+	default:
+		return 0;
+	}
+}
+#endif
 
 /*
  * The Gamepad window (F12), for builds without Config > Advanced: Config >
@@ -5557,6 +5819,9 @@ void modern_frame(void)
 {
 	static int state; /* 0 waiting for the menus, 1 in, -1 not this build */
 	static unsigned frames;
+#if FFXI_MODERN && !defined(FFXI_WII)
+	gil_sync();
+#endif
 	if (state == 2 &&
 	    SDL_GetAtomicInt(&g_gp_want)) /* the touch controls' Pad */
 	{
@@ -5577,6 +5842,8 @@ void modern_frame(void)
 	if (!g_scratch)
 		g_scratch = gheap_alloc(64, 1);
 #endif
+	if (frames == 30)
+		quality_fill();
 	if (state == 0) {
 		/*
 		 * Without this build's addresses there is nothing to call. A
@@ -5653,6 +5920,9 @@ void modern_init(const ModernSetup *setup)
 	padmap_init(
 		g_data_dir); /* the controllers' own mappings (Config > Gamepad's Sticks) */
 	user32_key_filter = pmap_key;
+#if FFXI_MODERN && !defined(FFXI_WII)
+	user32_game_event_hook = gil_event;
+#endif
 	if (!setup->fps_given && setup->fps_divisor &&
 	    cfg_value(path, "fps_divisor", buf, sizeof buf)) {
 		long d = strtol(buf, NULL, 10);
@@ -5709,4 +5979,56 @@ void modern_init(const ModernSetup *setup)
 	if (FFXI_MODERN)
 		rt_wrap_config_set = volume_wrap;
 #endif
+}
+
+/*
+ * /menu set and /menu dump (host/addons/cmd.c): the Config rows as a test
+ * drives them, with no screen. A row's own rules run (Overall Quality,
+ * Renderer), unlike /fx set.
+ */
+int modern_menu_set(const char *key, float v)
+{
+	for (int p = 0; p < NPAGES; ++p) {
+		if (PAGES[p].rows == ADDON_ROWS)
+			continue;
+		for (int i = 0; i < PAGES[p].nrows; ++i) {
+			const Row *r = &PAGES[p].rows[i];
+
+			if (r->kind == HEADER || strcmp(r->key, key))
+				continue;
+			set(r, v);
+			save();
+			return 1;
+		}
+	}
+	return 0;
+}
+
+void modern_menu_dump(void)
+{
+	for (int p = 0; p < NPAGES; ++p) {
+		const char *head = PAGES[p].title;
+
+		if (PAGES[p].rows == ADDON_ROWS)
+			continue;
+		for (int i = 0; i < PAGES[p].nrows; ++i) {
+			const Row *r = &PAGES[p].rows[i];
+			int o = r->kind == HEADER ? -1 : option(r);
+			char shown[32];
+
+			if (r->kind == HEADER) {
+				head = r->label;
+				continue;
+			}
+			if (o >= 0 && r->nopt)
+				SDL_strlcpy(shown, r->opt[o], sizeof(shown));
+			else if (r->kind == CHOICE || r->kind == TOGGLE)
+				SDL_strlcpy(shown, "none", sizeof(shown));
+			else
+				snprintf(shown, sizeof(shown), "%g",
+					 (double)get(r));
+			fprintf(stderr, "[modern] menu: %s > %s = %s (%s=%g)\n",
+				head, r->label, shown, r->key, (double)get(r));
+		}
+	}
 }

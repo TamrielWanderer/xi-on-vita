@@ -84,6 +84,70 @@ int main(void)
 	expect("C:\\Users\\J\xC3\xBCrgen\\Viewer\\Caf\xE9.dat", root,
 	       "/J\xC3\xBCrgen/Caf\xC3\xA9.dat");
 
+	/* vfs_map_path skips disk I/O; vfs_match_case resolves case */
+	char mapped[1400], raw[1400], want[1400];
+	int r = vfs_map_path("C:\\Game\\ROM2\\7\\12.DAT", mapped,
+			     sizeof(mapped));
+
+	snprintf(raw, sizeof(raw), "%s/ROM2/7/12.DAT", root);
+	snprintf(want, sizeof(want), "%s/Rom2/7/12.dat", root);
+	if (r != 1 || strcmp(mapped, raw)) {
+		printf("FAIL vfs_map_path: r=%d %s, not %s\n", r, mapped, raw);
+		g_failed = 1;
+	}
+	vfs_match_case(mapped);
+	if (strcmp(mapped, want)) {
+		printf("FAIL vfs_match_case: %s, not %s\n", mapped, want);
+		g_failed = 1;
+	}
+	if (vfs_map_path("Z:\\Unmapped\\x", mapped, sizeof(mapped)) != 0) {
+		printf("FAIL vfs_map_path unmapped\n");
+		g_failed = 1;
+	}
+	/* empty path must not overread */
+	char empty[4] = "";
+
+	vfs_match_case(empty);
+	/* overlay hit returns 2 from vfs_map_path and 1 from vfs_host_path */
+	char ov_root[] = "/tmp/vfs_ov.XXXXXX";
+
+	if (!mkdtemp(ov_root)) {
+		printf("FAIL mkdtemp overlay\n");
+		g_failed = 1;
+	} else {
+		char ov_rom[512], ov_sub[512], ov_file[512];
+		unsigned int added;
+
+		snprintf(ov_rom, sizeof(ov_rom), "%s/ROM", ov_root);
+		snprintf(ov_sub, sizeof(ov_sub), "%s/ROM/119", ov_root);
+		snprintf(ov_file, sizeof(ov_file), "%s/ROM/119/50.dat",
+			 ov_root);
+		mkdir(ov_rom, 0700);
+		mkdir(ov_sub, 0700);
+		touch(ov_file);
+		added = vfs_add_overlay(ov_root, NULL);
+		mapped[0] = 0;
+		r = vfs_map_path("C:\\Game\\ROM\\119\\50.DAT", mapped,
+				 sizeof(mapped));
+		if (added != 1 || r != 2 || strcmp(mapped, ov_file)) {
+			printf("FAIL vfs_map_path overlay: added=%u r=%d %s, not %s\n",
+			       added, r, mapped, ov_file);
+			g_failed = 1;
+		}
+		mapped[0] = 0;
+		r = vfs_host_path("C:\\Game\\ROM\\119\\50.DAT", mapped,
+				  sizeof(mapped));
+		if (r != 1 || strcmp(mapped, ov_file)) {
+			printf("FAIL vfs_host_path overlay: r=%d %s, not %s\n",
+			       r, mapped, ov_file);
+			g_failed = 1;
+		}
+		unlink(ov_file);
+		rmdir(ov_sub);
+		rmdir(ov_rom);
+		rmdir(ov_root);
+	}
+
 	/* a host folder too long to keep is refused, not cut short */
 	char long_host[VFS_MOUNT_HOST + 8];
 	memset(long_host, 'a', sizeof long_host - 1);

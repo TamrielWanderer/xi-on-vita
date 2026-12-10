@@ -28,6 +28,12 @@ int vfs_mount(const char *guest_prefix, const char *host_prefix);
 int vfs_full_path(const char *guest, char *out, size_t n);
 /* The host path for a guest path. 0 if it maps nowhere. */
 int vfs_host_path(const char *guest, char *host, size_t n);
+/*
+ * Maps a guest path to a host path without touching the disk. Returns 0 if it
+ * maps nowhere, 1 if the caller should run vfs_match_case on a case-sensitive
+ * host, or 2 if an overlay supplied the exact host path.
+ */
+int vfs_map_path(const char *guest, char *host, size_t n);
 /* A host path as Windows would find it: on a case-sensitive host, each component that is not there
  * becomes its folder's entry under another case (installs ship "ROM/119/50.dat" for the game's
  * "50.DAT"), in place. For host code that opens the install's files itself (the addon host's

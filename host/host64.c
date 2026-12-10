@@ -136,7 +136,7 @@
 #include "addons/addons.h"
 #include "addons/game.h"
 #include "addons/host.h"
-#if defined(_WIN32) || defined(__SWITCH__)
+#if defined(_WIN32) || defined(__SWITCH__) || defined(XI_SAMPLER_POSIX)
 #include "sampler.h"
 #endif
 #include "../runtime/portable/winapi/thunk.h"
@@ -153,23 +153,23 @@
 #include "../runtime/portable/geometry/geometry_guest.h"
 #include "watermark.h"
 #include "scene.h"
-#ifdef FFXI_WII
-#include "wii_wide.h"
 #include "calclight.h"
 #include "envfast.h"
-#include "fastsqrt.h"
 #include "ftol.h"
+#include "kzdraw.h"
+#include "kzpose.h"
+#include "mathfast.h"
+#include "uifast.h"
+#include "uipkt.h"
+#ifdef FFXI_WII
+#include "wii_wide.h"
+#include "fastsqrt.h"
 #include "gxchars.h"
 #include "gxchars_core.h"
 #include "gxworld.h"
 #include "gxzone.h"
 #include "host_wii.h"
-#include "kzdraw.h"
-#include "kzpose.h"
-#include "mathfast.h"
 #include "memsites.h"
-#include "uifast.h"
-#include "uipkt.h"
 void codesets_frame(void); /* runtime/portable/codesets.c */
 #endif
 #include "ps2fix.h"
@@ -462,13 +462,21 @@ static void frame60_frame(void)
 	}
 	if (!g_frame60_n)
 		return;
-	const char *env = getenv("FFXI_FRAME60");
+	static int env_mode = -1; /* 0: off, 1: always, 2: auto */
+
+	if (env_mode < 0) {
+		const char *env = getenv("FFXI_FRAME60");
+
+		env_mode = env && !strcmp(env, "always") ? 1 :
+			   env && !strcmp(env, "0")	 ? 0 :
+							   2;
+	}
 	uint32_t want = g_fps_addon >= 0 ? (uint32_t)g_fps_addon :
 					   g_fps_divisor;
-	int on = env && !strcmp(env, "always") ? 1 :
-		 env && !strcmp(env, "0") ? 0 :
-					    want == 1 && g_addons_on &&
-						    xi_game_login_status() == 2;
+	int on = env_mode == 1 ? 1 :
+		 env_mode == 0 ? 0 :
+				 want == 1 && g_addons_on &&
+					 xi_game_login_status() == 2;
 	for (int i = 0; i < g_frame60_n; ++i)
 		if (*g_frame60[i] != on)
 			*g_frame60[i] =
@@ -1208,24 +1216,29 @@ static int cull_site(uint32_t ret)
 	return -1;
 }
 
+static void cull_prime_log_flush(void)
+{
+	if (!g_prime_log ||
+	    !(g_prime_count[0][1] | g_prime_count[1][1] | g_prime_count[2][1] |
+	      g_prime_count[3][1] | g_prime_count[4][1] | g_prime_count[5][1] |
+	      g_prime_count[6][1]))
+		return;
+	char line[256];
+	int n = 0;
+
+	for (int i = 0; i < 7; ++i)
+		n += snprintf(line + n, sizeof(line) - (size_t)n, " %u/%u",
+			      g_prime_count[i][0], g_prime_count[i][1]);
+	rt_log("[recomp] shadows: boxes drawn out of view / tested, by test:%s\n",
+	       line);
+	memset(g_prime_count, 0, sizeof(g_prime_count));
+}
+
 static void cull_test(Guest *g)
 {
 	float c[3], r = gfx_sun_prime(c);
 	if (r <= 0.0f) {
-		if (g_prime_log && (g_prime_count[0][1] | g_prime_count[1][1] |
-				    g_prime_count[2][1] | g_prime_count[3][1] |
-				    g_prime_count[4][1] | g_prime_count[5][1] |
-				    g_prime_count[6][1])) {
-			char line[256];
-			int n = 0;
-			for (int i = 0; i < 7; ++i)
-				n += snprintf(line + n, sizeof line - (size_t)n,
-					      " %u/%u", g_prime_count[i][0],
-					      g_prime_count[i][1]);
-			rt_log("[recomp] shadows: boxes drawn out of view / tested, by test:%s\n",
-			       line);
-			memset(g_prime_count, 0, sizeof g_prime_count);
-		}
+		cull_prime_log_flush();
 		return;
 	}
 	int site = cull_site(rd32(g->esp) - RD);
@@ -1269,6 +1282,28 @@ static void cull_test(Guest *g)
 }
 #endif
 
+static void cull_prime_frame(void)
+{
+#ifdef HAVE_CULL_PRIME
+	if (!g_cull_pass)
+		return;
+	float c[3];
+
+	/*
+	 * Keep both cull hooks cleared when the back end is not asking to
+	 * prime out-of-view casters, avoiding hook traffic on every box test.
+	 */
+	if (gfx_sun_prime(c) > 0.0f) {
+		rt_hook_cull_test = cull_test;
+		rt_hook_cull_test2 = cull_test;
+	} else if (rt_hook_cull_test || rt_hook_cull_test2) {
+		rt_hook_cull_test = NULL;
+		rt_hook_cull_test2 = NULL;
+		cull_prime_log_flush();
+	}
+#endif
+}
+
 static void setup_cull_prime(void)
 {
 #ifdef HAVE_CULL_PRIME
@@ -1285,16 +1320,17 @@ static void setup_cull_prime(void)
 	uint32_t bits;
 	memcpy(&bits, &one, 4);
 	wr32(g_cull_pass + 0x3c, bits);
-	rt_hook_cull_test = cull_test;
-	rt_hook_cull_test2 = cull_test;
+	rt_hook_cull_test = NULL;
+	rt_hook_cull_test2 = NULL;
 #else
 	rt_log("[recomp] shadows: build %s has no map culling hook; what is behind the camera casts once seen\n",
 	       FFXI_BUILD);
 #endif
 }
 #ifdef FFXI_WII
-
 #include "ps2limits.inc"
+#else
+#include "gxshadow.inc"
 #endif
 
 /*
@@ -1362,13 +1398,14 @@ static int
 typedef struct FocusWeather {
 	float p[3];
 	int has_p, set_weather, weather;
+	uint32_t zone;
 } FocusWeather;
 static void focus_weather_set(const void *data)
 {
 	const FocusWeather *f = (const FocusWeather *)data;
 	gfx_set_focus(f->has_p ? f->p : NULL);
 #if !defined(FFXI_WII)
-	d3d8_grass_focus(f->has_p ? f->p : NULL);
+	d3d8_grass_focus(f->has_p ? f->p : NULL, f->zone);
 #endif
 	if (f->set_weather)
 		gfx_set_weather(f->weather);
@@ -1383,6 +1420,12 @@ static void shadow_focus(void)
 	float *p = f.p;
 	f.has_p = e && xi_game_rd(e + 4, p, 3 * sizeof *p) && isfinite(p[0]) &&
 		  isfinite(p[1]) && isfinite(p[2]);
+	/* party member 0's Zone: the player's zone */
+	uint32_t m = xi_game_party_member(0);
+	uint16_t zone = 0;
+
+	if (m && xi_game_rd(m + 0x32, &zone, sizeof(zone)))
+		f.zone = zone;
 	/*
 	 * The weather, from the newer of the zone-in (0x00A, +0x68) and the
 	 * weather change (0x057, +0x08). The addon host keeps these packets.
@@ -1404,7 +1447,7 @@ static void shadow_focus(void)
 #include "cachedir.h"
 /*
  * Reads an fx setting before the back end does, in gfx_fx.c's order:
- * fx.txt's line, else FFXI_FX_<KEY>, else def.
+ * FFXI_FX_<KEY>, else fx.txt's line, else def.
  */
 static float fx_peek(const char *key, float def)
 {
@@ -1414,7 +1457,10 @@ static float fx_peek(const char *key, float def)
 		if (*c >= 'a' && *c <= 'z')
 			*c -= 32;
 	const char *e = getenv(name);
-	float v = e && *e ? (float)atof(e) : def;
+
+	if (e && *e)
+		return (float)atof(e);
+	float v = def;
 	const char *file = getenv("FFXI_FX_FILE");
 	char path[1024], dir[900];
 	if (file && *file)
@@ -1436,39 +1482,73 @@ static float fx_peek(const char *key, float def)
 	return v;
 }
 
+#endif
+#if !defined(FFXI_WII) && !defined(__SWITCH__)
 /*
- * FSR 1 (upscale), on Direct3D 12 and Linux's Vulkan.
+ * The world's size. The game draws its 3D into a background of 0003 x
+ * 0004 pixels, then copies it onto the window (0001 x 0002). The settings
+ * file's background (2048 to 8192 square) draws far more pixels than the
+ * window shows. This makes it the window's size instead. It is read by
+ * the game but never saved, so the player's file keeps its own value.
  *
- * The game draws its world into a background of the back buffer's size
- * times upscale_scale. This replaces its Background Resolution (2048 to
- * 8192 across, drawn larger than the screen and shrunk). The back end
- * scales it to the screen through EASU and RCAS.
+ * Metal scales the world itself, live (render_scale, gfx_metal.m up_sync).
+ * On Windows and Linux the world is the window's size times render_scale,
+ * set here at start.
+ * With upscale on (FSR) it is at most 1.
  *
- * The override is read by the game but never saved. With upscale off, the
- * next run has the player's own setting again.
- *
- * Metal's MetalFX draws the world smaller itself. Android's Vulkan and
- * WebGPU have no upscaler, so their background stays as it is.
+ * FFXI_WORLD_SIZE=<w>x<h> (or <n> for a square) sets another size, and
+ * FFXI_WORLD_SIZE=config keeps the settings file's.
  */
-static void upscale_background(void)
+static void world_size(void)
 {
-	if (fx_peek("upscale", 0.0f) < 0.5f)
-		return;
 	static const char KEY[] =
 		"HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI";
-	uint32_t w = 0, h = 0;
-	if (!reg_get_dword(KEY, "0001", &w) ||
-	    !reg_get_dword(KEY, "0002", &h) || w < 320 || h < 240)
+	const char *env = getenv("FFXI_WORLD_SIZE");
+	uint32_t w = 0, h = 0, bw, bh;
+	float scale = 1.0f;
+	const char *why = "the window's size";
+
+	if (env && !strcmp(env, "config")) {
+		fprintf(stderr,
+			"[recomp] world: the settings file's size (FFXI_WORLD_SIZE)\n");
 		return;
-	float scale = fx_peek("upscale_scale", 0.67f);
-	scale = scale < 0.5f ? 0.5f : scale > 1.0f ? 1.0f : scale;
-	uint32_t bw = (uint32_t)(w * scale + 0.5f) & ~1u,
-		 bh = (uint32_t)(h * scale + 0.5f) & ~1u;
+	}
+	if (!reg_get_dword(KEY, "0001", &w) || !reg_get_dword(KEY, "0002", &h))
+		w = h = 0;
+	if (env && *env) {
+		if (sscanf(env, "%ux%u", &bw, &bh) < 2)
+			bh = bw = (uint32_t)strtoul(env, NULL, 10);
+		why = "FFXI_WORLD_SIZE";
+	} else {
+		if (w < 320 || h < 240)
+			return;
+#if !defined(__APPLE__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+		int up = fx_peek("upscale", 0.0f) >= 0.5f;
+
+		/* upscale_scale: render_scale's old name (gfx_render_scale) */
+		scale = fx_peek("render_scale", -1.0f);
+		if (scale < 0.0f)
+			scale = up ? fx_peek("upscale_scale", 1.0f) : 1.0f;
+		scale = scale < 0.33f ? 0.33f : scale > 2.0f ? 2.0f : scale;
+		if (up && scale > 1.0f)
+			scale = 1.0f;
+		if (scale != 1.0f)
+			why = "the window's size x render_scale";
+#endif
+		bw = (uint32_t)(w * scale + 0.5f);
+		bh = (uint32_t)(h * scale + 0.5f);
+	}
+	if (bw < 256 || bh < 256 || bw > 8192 || bh > 8192) {
+		fprintf(stderr,
+			"[recomp] world: %s out of range, the settings file's size kept\n",
+			why);
+		return;
+	}
+	bw &= ~1u, bh &= ~1u;
 	reg_override_dword(KEY, "0003", bw);
 	reg_override_dword(KEY, "0004", bh);
-	fprintf(stderr,
-		"[recomp] upscaling: the world drawn at %ux%u and made up to %ux%u (FSR 1)\n",
-		bw, bh, w, h);
+	fprintf(stderr, "[recomp] world %ux%u for a window of %ux%u (%s)\n", bw,
+		bh, w, h, why);
 }
 #endif
 #ifdef FFXI_WII
@@ -1553,6 +1633,16 @@ static void reg_env_overrides(void)
 	}
 }
 #endif
+
+static void on_window_destroy(void *sdl_window)
+{
+#if defined(XI_GFX_VULKAN)
+	gfx_vk_detach_window(sdl_window);
+#else
+	(void)sdl_window;
+	gfx_finish();
+#endif
+}
 
 #if defined(FFXI_SAVE_USER_DATA) && defined(FFXI_MOBILE)
 /*
@@ -1827,11 +1917,11 @@ static void present_hook(void)
 	fix_aspect();
 	fix_draw_distance();
 	lod_frame();
+	cull_prime_frame();
+	gfx_cpu_enter(GFX_CPU_HOOK_SCENE);
 	scene_frame();
-#ifdef FFXI_WII
-	gxzone_frame();
+	gfx_cpu_leave(GFX_CPU_HOOK_SCENE);
 	kzpose_frame();
-	dispobj_frame();
 	mathfast_frame();
 	kzdraw_frame();
 	calclight_frame();
@@ -1839,15 +1929,23 @@ static void present_hook(void)
 	uifast_frame();
 	uipkt_frame();
 	envfast_frame();
+	gxshadow_frame();
+#ifdef FFXI_WII
+	gxzone_frame();
+	dispobj_frame();
 	fastsqrt_frame();
 	gxworld_frame();
-	gxshadow_frame();
 #endif
+	gfx_cpu_enter(GFX_CPU_HOOK_MODERN);
 	modern_frame();
+	gfx_cpu_leave(GFX_CPU_HOOK_MODERN);
 	cexi_frame();
 	shadow_focus();
-	if (g_addons_on)
+	if (g_addons_on) {
+		gfx_cpu_enter(GFX_CPU_HOOK_ADDONS);
 		addons_frame();
+		gfx_cpu_leave(GFX_CPU_HOOK_ADDONS);
+	}
 	discord_frame();
 	watermark_frame();
 #ifdef FFXI_WII
@@ -2755,6 +2853,7 @@ int main(int argc, char **argv)
 	k32_misc_init();
 	ole_init();
 	user32_init();
+	user32_destroy_hook = on_window_destroy;
 	d3d8_init();
 	dsound_init();
 	dinput_init();
@@ -2800,9 +2899,6 @@ int main(int argc, char **argv)
 #endif
 #if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	reg_env_overrides();
-#endif
-#if !defined(__APPLE__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
-	upscale_background();
 #endif
 #ifdef FFXI_MOBILE
 #ifdef FFXI_SAVE_USER_DATA
@@ -2869,6 +2965,9 @@ int main(int argc, char **argv)
 		g_switch_menu_w = (int)v[4],
 		g_switch_menu_h = (int)v[5]; /* switch_fit keeps them */
 	}
+#endif
+#if !defined(FFXI_WII) && !defined(__SWITCH__)
+	world_size(); /* after display_fit_start, which sizes a phone */
 #endif
 	{
 		/*
@@ -3035,8 +3134,6 @@ int main(int argc, char **argv)
 	texload_setup();
 	texcache_setup(data_dir);
 	scene_setup();
-#ifdef FFXI_WII
-	gxzone_setup();
 	kzpose_setup();
 	mathfast_setup();
 	kzdraw_setup();
@@ -3045,6 +3142,8 @@ int main(int argc, char **argv)
 	uifast_setup();
 	uipkt_setup();
 	envfast_setup();
+#ifdef FFXI_WII
+	gxzone_setup();
 	{
 		/* rt_lookup_any keeps the thunks' targets. */
 		const char *ln = getenv("FFXI_LOOKUP_NEG");
@@ -3059,6 +3158,8 @@ int main(int argc, char **argv)
 	setup_cull_prime();
 #ifdef FFXI_WII
 	setup_ps2_heap();
+#else
+	gxshadow_setup();
 #endif
 	cexi_init(cexi, game);
 	addons_packet_tap(moghouse_tap);
@@ -3146,14 +3247,13 @@ int main(int argc, char **argv)
 	frametrace_setup(data_dir);
 	/* IFFXiEntry::GameStart(pCore, &pFFXiMessage): the game runs inside this call */
 	rt_log("[recomp] GameStart\n");
-#if defined(_WIN32) || defined(__SWITCH__)
+#if defined(_WIN32) || defined(__SWITCH__) || defined(XI_SAMPLER_POSIX)
 	/* FFXI_SAMPLE: sample this thread (tools/debug/sample_report.py) */
-	if (getenv("FFXI_SAMPLE") && getenv("FFXI_SAMPLE")[0])
-		rt_log("[recomp] sampling the game thread to %s: %s\n",
-		       getenv("FFXI_SAMPLE"),
-		       sampler_start(getenv("FFXI_SAMPLE")) ?
-			       "on" :
-			       "cannot write it");
+	const char *sample = getenv("FFXI_SAMPLE");
+
+	if (sample && sample[0])
+		rt_log("[recomp] sampling the game thread to %s: %s\n", sample,
+		       sampler_start(sample) ? "on" : "cannot write it");
 #endif
 	uint32_t start[2] = { gamecore_object(), out };
 	xi_host_game_started = 1;

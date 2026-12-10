@@ -308,6 +308,8 @@ typedef struct Queue {
 } Queue;
 static Queue g_queues[16];
 static volatile uint32_t g_qlock;
+/* Messages across all queues; updated atomically under g_qlock. */
+static uint32_t g_qtotal;
 #ifdef FFXI_WII
 /* Messages a full queue refused, and the most a queue has held. */
 static uint32_t g_queue_full, g_queue_deepest;
@@ -329,6 +331,7 @@ static int drop_a_move(Queue *q)
 			q->m[(q->head + j) % QUEUE_LEN] =
 				q->m[(q->head + j + 1) % QUEUE_LEN];
 		--q->count;
+		plat_atomic_add32(&g_qtotal, (uint32_t)-1);
 		return 1;
 	}
 	return 0;
@@ -405,6 +408,7 @@ static int post(uint32_t tid, uint32_t hwnd, uint32_t msg, uint32_t wp,
 	m->lparam = lp;
 	m->time = (uint32_t)(rt_monotonic_ns() / 1000000u);
 	m->x = m->y = 0;
+	plat_atomic_add32(&g_qtotal, 1u);
 	qunlock();
 #ifdef FFXI_WII
 	if (pow2(moves))
@@ -550,6 +554,8 @@ static void size_window(Wnd *w)
 static int take(uint32_t tid, uint32_t hwnd, uint32_t lo, uint32_t hi,
 		int remove, Msg *out)
 {
+	if (!plat_load32(&g_qtotal))
+		return 0;
 	qlock();
 	Queue *q = queue_of(tid);
 	for (unsigned k = 0; q && k < q->count; ++k) {
@@ -559,10 +565,16 @@ static int take(uint32_t tid, uint32_t hwnd, uint32_t lo, uint32_t hi,
 			continue;
 		*out = *m;
 		if (remove) {
-			for (unsigned j = k; j + 1 < q->count; ++j)
-				q->m[(q->head + j) % QUEUE_LEN] =
-					q->m[(q->head + j + 1) % QUEUE_LEN];
+			if (k == 0) {
+				q->head = (q->head + 1) % QUEUE_LEN;
+			} else {
+				for (unsigned int j = k; j + 1 < q->count; ++j)
+					q->m[(q->head + j) % QUEUE_LEN] =
+						q->m[(q->head + j + 1) %
+						     QUEUE_LEN];
+			}
 			q->count--;
+			plat_atomic_add32(&g_qtotal, (uint32_t)-1);
 		}
 		qunlock();
 		return 1;
@@ -573,6 +585,8 @@ static int take(uint32_t tid, uint32_t hwnd, uint32_t lo, uint32_t hi,
 
 static unsigned queued(uint32_t tid)
 {
+	if (!plat_load32(&g_qtotal))
+		return 0;
 	qlock();
 	Queue *q = queue_of(tid);
 	unsigned n = q ? q->count : 0;
@@ -812,9 +826,12 @@ static uint16_t scan_of_vk(uint32_t vk)
 
 int (*user32_event_hook)(const void *sdl_event, int window_w, int window_h);
 int (*user32_key_filter)(int scancode, int down);
+int (*user32_game_event_hook)(const void *sdl_event);
 void (*user32_background_hook)(void);
 void (*user32_pump_hook)(void);
+int (*user32_overlay_pointer)(void);
 void (*user32_quit_hook)(void);
+void (*user32_destroy_hook)(void *sdl_window);
 
 static uint32_t mouse_keys(SDL_MouseButtonFlags b)
 {
@@ -939,16 +956,32 @@ static void menu_keys(int clear)
  * overlay's too, and the game's window is not told they are down while they are. */
 static SDL_MouseButtonFlags g_overlay_buttons;
 
-/* Pumps SDL on the window's thread and turns its events into queued messages. */
-static void pump(void)
+static void cursor_overlay(int on);
+
+static uint64_t g_last_pump_ns;
+
+/*
+ * Pumps SDL on the window's thread and turns its events into queued messages.
+ * Non-blocking polls (PeekMessageA, GetQueueStatus) skip pumping within 250 us
+ * of the last pump so draining a burst does not hammer SDL_PollEvent.
+ */
+static void pump(int force)
 {
 	if (!g_sdl_up)
 		return;
+	uint64_t now_ns = rt_monotonic_ns();
+
+	if (!force && g_last_pump_ns && now_ns >= g_last_pump_ns &&
+	    now_ns - g_last_pump_ns < 250000ull)
+		return;
+	g_last_pump_ns = now_ns;
 #if defined(__APPLE__) && TARGET_OS_OSX
 	menu_keys(g_cmd_ctrl);
 #endif
 	if (user32_pump_hook)
 		user32_pump_hook();
+	if (user32_overlay_pointer)
+		cursor_overlay(user32_overlay_pointer());
 	SDL_Event e;
 	while (SDL_PollEvent(&e)) {
 		/* SDL handles Android's pause on this thread and returns once to have these handled before it
@@ -962,8 +995,7 @@ static void pump(void)
 		    user32_key_filter((int)e.key.scancode,
 				      e.type == SDL_EVENT_KEY_DOWN))
 			continue;
-		if (user32_event_hook && e.type != SDL_EVENT_KEY_UP &&
-		    e.type != SDL_EVENT_MOUSE_BUTTON_UP &&
+		if (user32_event_hook && e.type != SDL_EVENT_MOUSE_BUTTON_UP &&
 		    e.type != SDL_EVENT_MOUSE_MOTION) {
 			int ww = 0, wh = 0;
 			SDL_Window *sw = SDL_GetWindowFromEvent(&e);
@@ -1002,6 +1034,9 @@ static void pump(void)
 			continue;
 		}
 		cmd_as_ctrl(&e);
+		if (!user32_event_hook && user32_game_event_hook &&
+		    user32_game_event_hook(&e))
+			continue;
 		input_sdl_event(&e); /* DirectInput's view of the same events */
 		Wnd *w = NULL;
 		switch (e.type) {
@@ -1197,7 +1232,7 @@ static void pump(void)
 	 * Checked after the events, which may say it was given. The compositor
 	 * keeps its own.
 	 */
-	uint64_t now = now_ms();
+	uint64_t now = now_ns / 1000000u;
 	for (int i = 0; i < MAX_WINDOWS; ++i) {
 		Wnd *w = &g_wnds[i];
 		if (w->used && w->sdl && w->asked_until &&
@@ -1414,8 +1449,11 @@ static void destroy(Wnd *w)
 {
 	call_wndproc(w, WM_DESTROY, 0, 0);
 	call_wndproc(w, WM_NCDESTROY, 0, 0);
-	if (w->sdl)
+	if (w->sdl) {
+		if (user32_destroy_hook)
+			user32_destroy_hook(w->sdl);
 		SDL_DestroyWindow(w->sdl);
+	}
 	if (g_focus == w->hwnd)
 		g_focus = 0;
 	w->used = 0;
@@ -1671,22 +1709,48 @@ static void sh_LoadCursorFromFileA(Guest *g)
 {
 	RET(0x00030002u, 1);
 }
+/*
+ * The system pointer shows, as on Windows, while ShowCursor's count is at
+ * least 0 and the cursor set is not NULL. The game's window class has no
+ * cursor, and with the Hardware Mouse off (0021 = 0, the default) the game
+ * draws its own and hides the system one with SetCursor(NULL); before, that
+ * was ignored and both pointers showed, one over the other. Over the
+ * addons' overlay, which covers the game's cursor, the system pointer
+ * shows anyway (user32_overlay_pointer).
+ */
+static int g_cursor_overlay;
+
+static void cursor_apply(void)
+{
+	if (!g_sdl_up)
+		return;
+	if (g_cursor_overlay || (g_cursor_count >= 0 && g_cursor))
+		SDL_ShowCursor();
+	else
+		SDL_HideCursor();
+}
+
+static void cursor_overlay(int on)
+{
+	on = on != 0;
+	if (on == g_cursor_overlay)
+		return;
+	g_cursor_overlay = on;
+	cursor_apply();
+}
+
 static void sh_SetCursor(Guest *g)
 {
 	uint32_t old = g_cursor;
 	g_cursor = ARG(0);
+	cursor_apply();
 	RET(old, 1);
 }
 
 static void sh_ShowCursor(Guest *g)
 {
 	g_cursor_count += ARG(0) ? 1 : -1;
-	if (g_sdl_up) {
-		if (g_cursor_count >= 0)
-			SDL_ShowCursor();
-		else
-			SDL_HideCursor();
-	}
+	cursor_apply();
 	RET((uint32_t)g_cursor_count, 1);
 }
 
@@ -1770,7 +1834,7 @@ static void write_msg(uint32_t p, const Msg *m)
 /* PeekMessageA(msg, hwnd, min, max, remove) */
 static void sh_PeekMessageA(Guest *g)
 {
-	pump();
+	pump(0);
 	Msg m;
 	if (!take(gt_self()->tid, ARG(1), ARG(2), ARG(3), (ARG(4) & 1) != 0,
 		  &m))
@@ -1785,7 +1849,7 @@ static void sh_GetMessageA(Guest *g)
 	Msg m;
 	uint32_t tid = gt_self()->tid;
 	for (;;) {
-		pump();
+		pump(1);
 		if (take(tid, ARG(1), ARG(2), ARG(3), 1, &m))
 			break;
 		gt_unlock();
@@ -1834,7 +1898,7 @@ static void sh_PostQuitMessage(Guest *g)
 
 static void sh_GetQueueStatus(Guest *g)
 {
-	pump();
+	pump(0);
 	unsigned n = queued(gt_self()->tid);
 	RET(n ? (ARG(0) << 16) | ARG(0) : 0, 1);
 }
@@ -1849,7 +1913,7 @@ static void sh_MsgWaitForMultipleObjects(Guest *g)
 	uint64_t deadline =
 		ms == 0xFFFFFFFFu ? ~0ull : rt_monotonic_ns() / 1000000u + ms;
 	for (;;) {
-		pump();
+		pump(1);
 		if (queued(tid))
 			RET(n, 5); /* WAIT_OBJECT_0 + n: input */
 		uint64_t now = rt_monotonic_ns() / 1000000u;

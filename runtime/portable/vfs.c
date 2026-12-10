@@ -389,7 +389,8 @@ static int other_case(char *path, char *sep)
 static void match_case(char *path)
 {
 	PlatStat st;
-	if (plat_stat(path, &st))
+
+	if (!path[0] || plat_stat(path, &st))
 		return;
 	for (char *e = path + 1;; ++e) {
 		if (*e && *e != plat_path_sep)
@@ -417,43 +418,60 @@ void vfs_match_case(char *host_path)
 		match_case(host_path);
 }
 
-int vfs_host_path(const char *guest, char *host, size_t n)
+int vfs_map_path(const char *guest, char *host, size_t n)
 {
 	char full[1024];
-	if (!vfs_full_path(guest, full, sizeof full))
+
+	if (!vfs_full_path(guest, full, sizeof(full)))
 		return 0;
 	if (vfs_overlay_path(full, host, n))
-		return 1;
+		return 2;
 	int best = -1;
 	size_t best_len = 0;
+
 	for (unsigned i = 0; i < g_nmounts; ++i) {
 		size_t l = strlen(g_mounts[i].guest);
 		int match = l > best_len && strlen(full) >= l &&
 			    (full[l] == 0 || full[l] == '\\' ||
 			     g_mounts[i].guest[l - 1] == '\\');
+
 		for (size_t k = 0; match && k < l; ++k)
 			match = lower((unsigned char)full[k]) ==
 				lower((unsigned char)g_mounts[i].guest[k]);
-		if (match)
-			best = (int)i, best_len = l;
+		if (match) {
+			best = (int)i;
+			best_len = l;
+		}
 	}
 	/*
-	 * a mount's folder is a host path, as given; only the rest is the
-	 * guest's
+	 * A mount's folder is a host path, as given; only the rest is the
+	 * guest's.
 	 */
 	const char *root = "";
 	const char *rest =
 		full; /* a Windows host: the guest path is the host path */
-	if (best >= 0)
-		root = g_mounts[best].host, rest = full + best_len;
-	else if (plat_path_sep != '\\')
+
+	if (best >= 0) {
+		root = g_mounts[best].host;
+		rest = full + best_len;
+	} else if (plat_path_sep != '\\') {
 		return 0;
+	}
 	size_t l = strlen(root);
+
 	if (l >= n || !to_host(rest, host + l, n - l))
 		return 0;
 	memcpy(host, root, l);
-	vfs_match_case(host);
 	return 1;
+}
+
+int vfs_host_path(const char *guest, char *host, size_t n)
+{
+	int r = vfs_map_path(guest, host, n);
+
+	if (r == 1)
+		vfs_match_case(host);
+	return r != 0;
 }
 
 const char *vfs_cwd(void)

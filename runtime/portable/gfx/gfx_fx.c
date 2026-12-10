@@ -23,10 +23,20 @@
 
 GfxFxSettings g_fxs;
 /*
- * gfx.h's frame trace. Here because the back ends that share a build (Windows)
- * share it. Builds without this file define it in their back end.
+ * gfx.h's frame trace and frame pacing. Here because the back ends that share
+ * a build (Windows) share them. Builds without this file define them in
+ * their back end.
  */
 int gfx_tracing;
+uint32_t gfx_present_tag;
+uint64_t gfx_present_at_ns;
+int gfx_present_holds;
+int gfx_shadow_multi;
+int gfx_dump_every;
+uint64_t gfx_dump_written, gfx_dump_dropped;
+void (*gfx_dump_flush)(int ms);
+struct gfx_shown gfx_shown[GFX_SHOWN_RING];
+uint32_t gfx_shown_made;
 struct gfx_trace gfx_trace;
 
 /*
@@ -158,9 +168,11 @@ static const struct {
 	{ "lod", offsetof(GfxFxSettings, lod), 0.0f },
 	/*
 	 * Not an effect: anti-aliasing of the finished scene, 0 none, 1 FXAA
-	 * (scene_aa). Works with or without the effects.
+	 * (scene_aa; Metal, Direct3D 12, Vulkan). Works with or without the
+	 * effects. Metal with MetalFX takes temporal AA instead by default
+	 * (upscale 2, gfx_fx_default).
 	 */
-	{ "aa", offsetof(GfxFxSettings, aa), 0.0f },
+	{ "aa", offsetof(GfxFxSettings, aa), 1.0f },
 	/*
 	 * Sun bounce light: strength (0 none), how far a lit surface throws it,
 	 * and how far from the camera it is gathered (the gather map's extent).
@@ -185,7 +197,8 @@ static const struct {
 	 * Not an effect: the scene renderer (host/scene.c) draws the zone from
 	 * the game's data instead of the game's draws. 0 off (the game's
 	 * draws), 1 lit per vertex as the game lights it, 2 lit per pixel.
-	 * Works with or without the effects.
+	 * Defaults to 1 on desktop Vulkan with gfx_world_supported()
+	 * (fx_config). Works with or without the effects.
 	 */
 	{ "scene", offsetof(GfxFxSettings, scene), 0.0f },
 	/*
@@ -203,6 +216,12 @@ static const struct {
 	  160.0f },
 	{ "scene_shadow_step", offsetof(GfxFxSettings, scene_shadow_step),
 	  0.25f },
+	/*
+	 * Cascades, 1 to 4. Fewer end the shadows nearer: 3 at 0.45 of
+	 * scene_shadow_far, 2 at 0.18, 1 at 0.06. The last fades out.
+	 */
+	{ "scene_shadow_cascades",
+	  offsetof(GfxFxSettings, scene_shadow_cascades), 4.0f },
 	/*
 	 * The shadows' light never falls lower than scene_shadow_low degrees
 	 * over the horizon. It keeps its bearing, so dawn and dusk shadows stay
@@ -342,6 +361,30 @@ static const struct {
 	{ "night_exposure", offsetof(GfxFxSettings, night_exposure), 0.6f },
 	{ "night_tint", offsetof(GfxFxSettings, night_tint), 0.35f },
 	/*
+	 * Scene renderer: the sun and moon (host/sky.inc). 2 placed from a
+	 * smooth clock of our own, 1 chasing the game's steps, 0 as the game
+	 * has them.
+	 */
+	{ "sky_chase", offsetof(GfxFxSettings, sky_chase), 2.0f },
+	/*
+	 * Debug: the clock the scene renderer reads (host/sky.inc), sped up
+	 * and moved by game hours. sky_clock_game 1 also hands it to the
+	 * game's own sun and moon.
+	 */
+	{ "sky_clock_scale", offsetof(GfxFxSettings, sky_clock_scale), 1.0f },
+	{ "sky_clock_offset", offsetof(GfxFxSettings, sky_clock_offset), 0.0f },
+	{ "sky_clock_game", offsetof(GfxFxSettings, sky_clock_game), 0.0f },
+	/*
+	 * Not a setting: the zone-in veil (host/scene.c veil_frame) sets it
+	 * each frame, 0 black to 1 as drawn.
+	 */
+	{ "scene_veil", offsetof(GfxFxSettings, scene_veil), 1.0f },
+	/*
+	 * The renderer's layers alone, for measuring them (fx_layers_apply):
+	 * 0 as set, 1 Core, 2 Core and Modern lighting.
+	 */
+	{ "layers", offsetof(GfxFxSettings, layers), 0.0f },
+	/*
 	 * Lamps fill sun and moon shadows, except where a lamp's light is this
 	 * many times weaker than the sun's or moon's would be. 0: lamps never
 	 * fill them.
@@ -353,7 +396,8 @@ static const struct {
 	 * cubes. Softness times each light's size (0 uses the fixed filter).
 	 * Sun and moon angular size in degrees (the sun's tripled toward the
 	 * horizon, through haze); a lamp's size in units. Quality 1 Low, 2 High
-	 * (the taps).
+	 * (the taps). Quality 0 keeps the sun and moon hard: one 2x2 hardware
+	 * compare, no blocker search.
 	 */
 	{ "shadow_softness", offsetof(GfxFxSettings, shadow_softness), 1.0f },
 	{ "sun_size", offsetof(GfxFxSettings, sun_size), 2.0f },
@@ -468,6 +512,36 @@ static const struct {
 	 * high, looked up per pixel (with scene 2).
 	 */
 	{ "scene_gi_q", offsetof(GfxFxSettings, scene_gi_q), 2.0f },
+	/* probes traced a frame: 1 in this many (0: the quality's own) */
+	{ "scene_gi_rate", offsetof(GfxFxSettings, scene_gi_rate), 0.0f },
+	/*
+	 * A test of the sun shadow's cost in the world and character shaders:
+	 * 0 the shadow, 1 the cascade picked and no fetch, 2 one compare in it
+	 * and nothing else, 3-5 the hard filter without the characters' layers
+	 * (3), the cascade band (4) or both (5).
+	 */
+	{ "scene_shadow_probe", offsetof(GfxFxSettings, scene_shadow_probe),
+	  0.0f },
+	/*
+	 * Sun shadows in the world shader: the characters' layers looked up
+	 * (fixed on, FX_FIXED), and the blend into the next cascade (Medium
+	 * turns it off).
+	 */
+	{ "scene_shadow_chars", offsetof(GfxFxSettings, scene_shadow_chars),
+	  1.0f },
+	{ "scene_shadow_band", offsetof(GfxFxSettings, scene_shadow_band),
+	  1.0f },
+	/*
+	 * Sun cascades redrawn as the light moves: 0 held until the light
+	 * steps, then one a frame; 1 one a frame, always (0, 1, 0, 2 ...); 2
+	 * cascade 0 every frame and one other a frame; 3 each cascade when
+	 * its light is off by scene_shadow_fine x 2^k degrees. Back ends with
+	 * gfx_shadow_multi make 3 their default.
+	 */
+	{ "scene_shadow_roll", offsetof(GfxFxSettings, scene_shadow_roll),
+	  0.0f },
+	{ "scene_shadow_fine", offsetof(GfxFxSettings, scene_shadow_fine),
+	  0.004f },
 	/*
 	 * How much the probes' sky share darkens the game's ambient (0 none, 1
 	 * fully).
@@ -488,10 +562,13 @@ static const struct {
 	{ "scene_ao", offsetof(GfxFxSettings, scene_ao), 0.0f },
 	/*
 	 * Quality: 1 GTAO low (2 slices of 4 steps), 2 GTAO high (3 of 6), both
-	 * from half-size depth. 3 rays low (1 per pixel), 4 rays high (2),
-	 * against the zone's structure (built while scene_gi or these are on).
+	 * from half-size depth (scene_ao_res). 3 rays low (1 per pixel), 4
+	 * rays high (2), against the zone's structure (built while scene_gi or
+	 * these are on).
 	 */
 	{ "scene_ao_q", offsetof(GfxFxSettings, scene_ao_q), 1.0f },
+	/* AO's size against the viewport: 2 half, 4 quarter */
+	{ "scene_ao_res", offsetof(GfxFxSettings, scene_ao_res), 2.0f },
 	/* reach in world units */
 	{ "scene_ao_radius", offsetof(GfxFxSettings, scene_ao_radius), 1.0f },
 	/* characters' share (times scene_ao) */
@@ -505,9 +582,8 @@ static const struct {
 	 *   1 spatial (MetalFX spatial scaler: one frame at a time)
 	 *   2 temporal (MetalFX temporal scaler: uses past frames through
 	 *     jittered pixels, depth and camera motion; also anti-aliases)
-	 * upscale_scale: world pixels across over back buffer pixels, 0.5 to 1
-	 * (1 is anti-aliasing alone, temporal only). 0.67 is MetalFX's quality
-	 * ratio; below it the picture softens, the spatial scaler most.
+	 * upscale_scale: the old name of render_scale, read when the settings
+	 * have it and not render_scale, with upscale on (gfx_render_scale).
 	 * Temporal samples world textures at the back buffer size's mips (a
 	 * negative mip bias). upscale_sharpen is contrast-adaptive sharpening
 	 * of the output (0 none; the spatial scaler sharpens on its own).
@@ -515,7 +591,7 @@ static const struct {
 	 * Back ends:
 	 *   Metal: MetalFX (gfx_metal.m up_*).
 	 *   Direct3D 12 and Linux Vulkan: the host draws the world smaller
-	 *     (host64.c upscale_background, reads upscale_scale at start) and
+	 *     (host64.c world_size, reads render_scale at start) and
 	 *     the back end upscales where the game puts it on screen. 1 is
 	 *     FSR 1 (EASU, then RCAS at upscale_sharpen: fsr_view / fsr_srv).
 	 *     2 on Direct3D 12 is AMD's FSR SDK (FSR 4 on Radeon RX 6000 or
@@ -524,6 +600,19 @@ static const struct {
 	 *   Android Vulkan and WebGPU: none yet.
 	 */
 	{ "upscale", offsetof(GfxFxSettings, upscale), 0.0f },
+	/*
+	 * World pixels across over window pixels, 0.33 to 2. Lower is faster;
+	 * the menus stay at the window's size. Metal changes it live (up_sync:
+	 * MetalFX when upscale is on and the scale is 0.5 to 1, else
+	 * bilinear). Elsewhere the host sizes the world at start (world_size).
+	 */
+	{ "render_scale", offsetof(GfxFxSettings, render_scale), 1.0f },
+	/*
+	 * Metal: 1 runs MetalFX's temporal AA at render scale 1 too. 0 gives
+	 * FXAA there (aa), and temporal only below 1, where it replaces pixels.
+	 * Temporal at 1 cost about 3 ms over FXAA on an M1 Max.
+	 */
+	{ "upscale_native", offsetof(GfxFxSettings, upscale_native), 0.0f },
 	{ "upscale_scale", offsetof(GfxFxSettings, upscale_scale), 0.67f },
 	{ "upscale_sharpen", offsetof(GfxFxSettings, upscale_sharpen), 0.25f },
 	/*
@@ -531,7 +620,7 @@ static const struct {
 	 * every back end but the Wii's. On or off; how far from the player it
 	 * grows; tufts per square unit near the player; a tuft's height and
 	 * width; the steepest ground in degrees; how far tips sway as a share
-	 * of the height.
+	 * of the height; whether it grows in the Mog Garden.
 	 */
 	{ "grass", offsetof(GfxFxSettings, grass), 0.0f },
 	{ "grass_radius", offsetof(GfxFxSettings, grass_radius), 40.0f },
@@ -540,6 +629,7 @@ static const struct {
 	{ "grass_width", offsetof(GfxFxSettings, grass_width), 0.6f },
 	{ "grass_slope", offsetof(GfxFxSettings, grass_slope), 35.0f },
 	{ "grass_wind", offsetof(GfxFxSettings, grass_wind), 0.15f },
+	{ "grass_mog_garden", offsetof(GfxFxSettings, grass_mog_garden), 1.0f },
 };
 
 /*
@@ -551,11 +641,68 @@ static const struct {
  * The older effects on the game's own draws (lighting, sun shadows, AO, haze,
  * god rays, bloom) are gone from the menus. They stay off whatever an old file
  * says; the environment can still turn them on to compare.
+ *
+ * Characters' sun shadows on the world (scene_shadow_chars) stay on. Medium
+ * once saved them off, and no menu row turns them back on.
  */
-static const char *const FX_FIXED[] = { "fx", "gameshadows", "filter", "lod",
-					"rt", "light",	     "sun",    "ao",
-					"gi", "shadow",	     "rays",   "bloom",
-					"fog" };
+static const char *const FX_FIXED[] = { "fx",	  "gameshadows",
+					"filter", "lod",
+					"rt",	  "light",
+					"sun",	  "ao",
+					"gi",	  "shadow",
+					"rays",	  "bloom",
+					"fog",	  "scene_shadow_chars" };
+
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#endif
+#define FX_NSETTINGS ARRAY_SIZE(FX_SETTINGS)
+
+enum { FX_HT_SIZE = 512, FX_HT_MASK = FX_HT_SIZE - 1 };
+_Static_assert(FX_NSETTINGS * 2 <= FX_HT_SIZE, "FX_HT_SIZE holds FX_SETTINGS");
+static uint16_t g_fx_ht[FX_HT_SIZE];
+static int g_fx_ht_ready;
+
+static uint32_t fx_hash(const char *s)
+{
+	uint32_t h = 2166136261u;
+
+	for (; *s; ++s)
+		h = (h ^ (uint8_t)*s) * 16777619u;
+	return h;
+}
+
+static void fx_ht_init(void)
+{
+	if (g_fx_ht_ready)
+		return;
+	for (size_t i = 0; i < FX_NSETTINGS; ++i) {
+		uint32_t h = fx_hash(FX_SETTINGS[i].key) & FX_HT_MASK;
+
+		while (g_fx_ht[h])
+			h = (h + 1) & FX_HT_MASK;
+		g_fx_ht[h] = (uint16_t)(i + 1);
+	}
+	g_fx_ht_ready = 1;
+}
+
+static int fx_index(const char *key)
+{
+	if (!key)
+		return -1;
+	if (!g_fx_ht_ready)
+		fx_ht_init();
+	uint32_t h = fx_hash(key) & FX_HT_MASK;
+
+	while (g_fx_ht[h]) {
+		int idx = (int)g_fx_ht[h] - 1;
+
+		if (!strcmp(FX_SETTINGS[idx].key, key))
+			return idx;
+		h = (h + 1) & FX_HT_MASK;
+	}
+	return -1;
+}
 
 static int fx_fixed(const char *key)
 {
@@ -567,30 +714,187 @@ static int fx_fixed(const char *key)
 
 static float *fx_setting(const char *key)
 {
-	for (size_t i = 0; i < sizeof FX_SETTINGS / sizeof FX_SETTINGS[0]; ++i)
-		if (!strcmp(FX_SETTINGS[i].key, key))
-			return (float *)((char *)&g_fxs + FX_SETTINGS[i].at);
-	return NULL;
+	int idx = fx_index(key);
+
+	return idx >= 0 ? (float *)((char *)&g_fxs + FX_SETTINGS[idx].at) :
+			  NULL;
+}
+
+/*
+ * The layers switch. Core is the game's look: its own draws or the scene
+ * renderer's, with the game's lighting and fog in the shaders. Modern
+ * lighting is the scene renderer's shadows, bounce light and occlusion.
+ * Every other effect is off while layers is 1 (Core) or 2 (Core and Modern
+ * lighting). A key set in the environment (FFXI_FX_<KEY>) keeps its value,
+ * so one Modern part can go on over Core alone. The forced keys' own values
+ * are kept aside, and come back at layers 0.
+ */
+static const struct {
+	const char *key;
+	float v; /* forced to */
+	int core; /* forced at layers 1 alone */
+} FX_LAYERS[] = {
+	{ "fx", 0.0f, 0 },
+	{ "sharpen", 0.0f, 0 },
+	{ "grade", 0.0f, 0 },
+	{ "aa", 0.0f, 0 },
+	{ "water", 0.0f, 0 },
+	{ "grass", 0.0f, 0 },
+	{ "post_bloom", 0.0f, 0 },
+	{ "post_dof", 0.0f, 0 },
+	{ "post_shafts", 0.0f, 0 },
+	{ "fog_modern", 0.0f, 0 },
+	{ "fog_volume", 0.0f, 0 },
+	{ "scene_hdr", 0.0f, 0 },
+	{ "tonemap", 0.0f, 0 },
+	{ "scene_spec", 0.0f, 0 },
+	{ "scene_lamps", 0.0f, 0 },
+	{ "scene_lamp_glow", 0.0f, 0 },
+	{ "scene_lamp_shadows", 0.0f, 0 },
+	{ "upscale", 0.0f, 0 },
+	{ "scene_shadows", 0.0f, 1 },
+	{ "scene_gi", 0.0f, 1 },
+	{ "scene_ao", 0.0f, 1 },
+	{ "gameshadows", 1.0f, 1 },
+};
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#endif
+#define FX_NLAYERS ARRAY_SIZE(FX_LAYERS)
+static float g_layers_kept[FX_NLAYERS];
+static uint8_t g_layers_forced[FX_NLAYERS], g_layers_env[FX_NLAYERS];
+static int g_layers_last = -1;
+
+/* the environment's name for a key: FFXI_FX_<KEY>, FFXI_FX for fx */
+static void fx_env_name(char *name, size_t n, const char *key)
+{
+	snprintf(name, n, strcmp(key, "fx") ? "FFXI_FX_%s" : "FFXI_FX", key);
+	for (char *c = name; *c; ++c)
+		if (*c >= 'a' && *c <= 'z')
+			*c -= 32;
+}
+
+/* The settings off their defaults, for a frame trace's header. */
+static void fx_describe(void)
+{
+	static char buf[4096];
+	size_t at = 0;
+
+	buf[0] = 0;
+	for (size_t i = 0; i < ARRAY_SIZE(FX_SETTINGS) && at < sizeof(buf);
+	     ++i) {
+		float v = *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
+
+		if (v != FX_SETTINGS[i].def)
+			at += (size_t)snprintf(buf + at, sizeof(buf) - at,
+					       "%s%s=%g", at ? " " : "",
+					       FX_SETTINGS[i].key, (double)v);
+	}
+	gfx_trace.fx = buf;
+}
+
+static void fx_layers_apply(void)
+{
+	int layers = (int)(g_fxs.layers + 0.5f);
+	char off[1024] = "", kept[256] = "";
+	size_t no = 0, nk = 0;
+	int shadows = 0; /* scene_shadows kept from the environment */
+
+	for (size_t i = 0; i < FX_NLAYERS; ++i) {
+		float *p = fx_setting(FX_LAYERS[i].key);
+		int force = layers == 1 || (layers == 2 && !FX_LAYERS[i].core);
+
+		if (!p)
+			continue;
+		if (force && g_layers_env[i]) {
+			nk += (size_t)snprintf(
+				kept + nk,
+				nk < sizeof(kept) ? sizeof(kept) - nk : 0,
+				" %s", FX_LAYERS[i].key);
+			force = 0;
+			shadows |= !strcmp(FX_LAYERS[i].key, "scene_shadows");
+		}
+		/* the game's own shadows stay as set beside the scene's */
+		if (shadows && !strcmp(FX_LAYERS[i].key, "gameshadows"))
+			force = 0;
+		if (force) {
+			/* a new value from the file or a menu: the one kept */
+			if (!g_layers_forced[i] || *p != FX_LAYERS[i].v)
+				g_layers_kept[i] = *p;
+			*p = FX_LAYERS[i].v;
+			g_layers_forced[i] = 1;
+			no += (size_t)snprintf(
+				off + no,
+				no < sizeof(off) ? sizeof(off) - no : 0, " %s",
+				FX_LAYERS[i].key);
+		} else if (g_layers_forced[i]) {
+			if (*p == FX_LAYERS[i].v)
+				*p = g_layers_kept[i];
+			g_layers_forced[i] = 0;
+		}
+	}
+	fx_describe();
+	if (layers == g_layers_last)
+		return;
+	g_layers_last = layers;
+	if (layers == 1 || layers == 2)
+		fprintf(stderr,
+			"[recomp] gfx: layers %d (%s): forced:%s; from the environment:%s\n",
+			layers,
+			layers == 1 ? "Core" : "Core and Modern lighting", off,
+			nk ? kept : " none");
+	else if (layers)
+		fprintf(stderr,
+			"[recomp] gfx: layers %d: not a layer (0, 1, 2)\n",
+			layers);
+}
+
+static void fx_change_open(void);
+
+static atomic_flag g_fx_spin = ATOMIC_FLAG_INIT;
+static atomic_flag g_pass_spin = ATOMIC_FLAG_INIT;
+
+static inline void spin_lock(atomic_flag *f)
+{
+	while (atomic_flag_test_and_set_explicit(f, memory_order_acquire))
+		;
+}
+
+static inline void spin_unlock(atomic_flag *f)
+{
+	atomic_flag_clear_explicit(f, memory_order_release);
 }
 
 void gfx_fx_set(const char *key, float v)
 {
+	spin_lock(&g_fx_spin);
 	float *p = fx_setting(key);
+
+	if (p && *p != v && strcmp(key, "scene_veil"))
+		fx_change_open();
 	if (p)
 		*p = v;
+	/* (the zone-in veil sets its key every frame) */
+	if (p && strcmp(key, "scene_veil"))
+		fx_layers_apply();
+	spin_unlock(&g_fx_spin);
 }
 
 float gfx_fx_get(const char *key)
 {
+	spin_lock(&g_fx_spin);
 	float *p = fx_setting(key);
-	return p ? *p : 0.0f;
+	float v = p ? *p : 0.0f;
+
+	spin_unlock(&g_fx_spin);
+	return v;
 }
 
-static int g_sun_unseen;
+static _Atomic int g_sun_unseen;
 
 void gfx_set_sun_shadows_unseen(int unseen)
 {
-	g_sun_unseen = unseen != 0;
+	atomic_store_explicit(&g_sun_unseen, unseen != 0, memory_order_relaxed);
 }
 
 /*
@@ -600,23 +904,164 @@ void gfx_set_sun_shadows_unseen(int unseen)
  */
 int gfx_sun_shadows_on(void)
 {
+	int unseen = atomic_load_explicit(&g_sun_unseen, memory_order_relaxed);
+	int on;
+
+	spin_lock(&g_fx_spin);
 	if (g_fxs.scene >= 0.5f && g_fxs.scene_shadows > 0.0f &&
-	    gfx_world_supported() && !g_sun_unseen)
-		return 1; /* the scene renderer's own, characters casting */
-	return g_fxs.fx != 0.0f && g_fxs.sun > 0.0f &&
-	       g_fxs.sun_casters != 2.0f;
+	    gfx_world_supported() && !unseen)
+		on = 1; /* the scene renderer's own, characters casting */
+	else
+		on = g_fxs.fx != 0.0f && g_fxs.sun > 0.0f &&
+		     g_fxs.sun_casters != 2.0f;
+	spin_unlock(&g_fx_spin);
+	return on;
 }
 
 static char g_fx_file[1024];
 static struct timespec g_fx_mtime;
-#define FX_NSETTINGS (sizeof FX_SETTINGS / sizeof FX_SETTINGS[0])
 static float g_fx_start
 	[FX_NSETTINGS]; /* each setting as the environment and defaults gave it */
 static uint8_t g_fx_from_file[FX_NSETTINGS]; /* set by the file's last read */
+static uint8_t g_fx_env[FX_NSETTINGS]; /* in the environment: the file skips */
+
+static void fx_file_set(size_t i, float v, uint8_t *seen)
+{
+	static uint8_t told[FX_NSETTINGS];
+
+	if (g_fx_env[i]) {
+		if (!told[i])
+			fprintf(stderr,
+				"[recomp] gfx: %s from the environment, not %s\n",
+				FX_SETTINGS[i].key, g_fx_file);
+		told[i] = 1;
+		return;
+	}
+	*(float *)((char *)&g_fxs + FX_SETTINGS[i].at) = v;
+	seen[i] = 1;
+}
+
+/*
+ * The change being watched: the settings before it, frames left, and what was
+ * made. The menu sets keys live (gfx_fx_set) before it writes the file, so
+ * the watch opens at the first set, and the keys come from base.
+ */
+static struct {
+	float base[FX_NSETTINGS];
+	char keys[512];
+	uint32_t left; /* 0: none watched */
+	int ticks; /* the back end calls fx_change_tick */
+	struct {
+		int kind;
+		const char *what;
+		uint32_t n;
+	} made[24];
+	uint32_t nmade, more;
+} g_chg;
+
+/* The keys that differ from base, "key a -> b, ..." */
+static void fx_change_keys(void)
+{
+	size_t at = 0;
+
+	g_chg.keys[0] = 0;
+	for (size_t i = 0; i < FX_NSETTINGS && at < sizeof(g_chg.keys); ++i) {
+		float v = *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
+
+		if (v != g_chg.base[i] &&
+		    strcmp(FX_SETTINGS[i].key, "scene_veil"))
+			at += (size_t)snprintf(g_chg.keys + at,
+					       sizeof(g_chg.keys) - at,
+					       "%s%s %g -> %g", at ? ", " : "",
+					       FX_SETTINGS[i].key,
+					       (double)g_chg.base[i],
+					       (double)v);
+	}
+	if (!g_chg.keys[0])
+		snprintf(g_chg.keys, sizeof(g_chg.keys), "no fx key");
+}
+
+static void fx_change_log(void)
+{
+	static const char *const kind[FX_MADE_KINDS] = { "pipelines",
+							 "textures",
+							 "scalers" };
+	char out[1024];
+	size_t at = 0;
+
+	fx_change_keys();
+	for (int k = 0; k < FX_MADE_KINDS; ++k) {
+		int first = 1;
+
+		for (uint32_t i = 0; i < g_chg.nmade && at < sizeof(out); ++i) {
+			if (g_chg.made[i].kind != k)
+				continue;
+			at += (size_t)snprintf(out + at, sizeof(out) - at,
+					       "%s%s %s x%u",
+					       !first ? "," :
+					       at     ? "; " :
+							"",
+					       first ? kind[k] : "",
+					       g_chg.made[i].what,
+					       g_chg.made[i].n);
+			first = 0;
+		}
+	}
+	if (g_chg.more && at < sizeof(out))
+		snprintf(out + at, sizeof(out) - at, "; %u more", g_chg.more);
+	if (!g_chg.ticks)
+		fprintf(stderr, "[recomp] gfx: settings changed: %s\n",
+			g_chg.keys);
+	else
+		fprintf(stderr,
+			"[recomp] gfx: settings changed: %s; remade in the next %d frames: %s\n",
+			g_chg.keys, FX_CHANGE_FRAMES,
+			g_chg.nmade || g_chg.more ? out : "nothing");
+	g_chg.left = 0;
+}
+
+/* Opens a watch, or keeps it open for a later change in it. */
+static void fx_change_open(void)
+{
+	if (!g_chg.left) {
+		for (size_t i = 0; i < FX_NSETTINGS; ++i)
+			g_chg.base[i] =
+				*(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
+		g_chg.nmade = g_chg.more = 0;
+	}
+	g_chg.left = FX_CHANGE_FRAMES;
+}
+
+void fx_made(int kind, const char *what)
+{
+	if (!g_chg.left)
+		return;
+	for (uint32_t i = 0; i < g_chg.nmade; ++i)
+		if (g_chg.made[i].kind == kind &&
+		    !strcmp(g_chg.made[i].what, what)) {
+			g_chg.made[i].n++;
+			return;
+		}
+	if (g_chg.nmade == ARRAY_SIZE(g_chg.made)) {
+		g_chg.more++;
+		return;
+	}
+	g_chg.made[g_chg.nmade].kind = kind;
+	g_chg.made[g_chg.nmade].what = what;
+	g_chg.made[g_chg.nmade++].n = 1;
+}
+
+void fx_change_tick(void)
+{
+	g_chg.ticks = 1;
+	if (g_chg.left && !--g_chg.left)
+		fx_change_log();
+}
 
 void fx_reload(void)
 {
 	static uint64_t last;
+	static int started; /* the start's read is not a change */
 	uint64_t now = gfx_now_ns();
 	if (!g_fx_file[0] || (last && now - last < 500000000ull))
 		return;
@@ -632,16 +1077,30 @@ void fx_reload(void)
 		return;
 	char line[256], key[64];
 	float v;
+	float vals[FX_NSETTINGS];
+	uint8_t parsed[FX_NSETTINGS] = { 0 };
 	uint8_t seen[FX_NSETTINGS] = { 0 };
-	while (fgets(line, sizeof line, f))
-		if (sscanf(line, " %63[a-z_] = %f", key, &v) == 2)
-			for (size_t i = 0; i < FX_NSETTINGS; ++i)
-				if (!strcmp(FX_SETTINGS[i].key, key) &&
-				    !fx_fixed(key))
-					*(float *)((char *)&g_fxs +
-						   FX_SETTINGS[i].at) = v,
-						   seen[i] = 1;
+	float before[FX_NSETTINGS];
+
+	while (fgets(line, sizeof(line), f)) {
+		if (sscanf(line, " %63[a-z_] = %f", key, &v) == 2) {
+			int idx = fx_index(key);
+
+			if (idx >= 0 && !fx_fixed(key)) {
+				vals[idx] = v;
+				parsed[idx] = 1;
+			}
+		}
+	}
 	fclose(f);
+	int fx_on;
+
+	spin_lock(&g_fx_spin);
+	for (size_t i = 0; i < FX_NSETTINGS; ++i) {
+		before[i] = *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
+		if (parsed[i])
+			fx_file_set(i, vals[i], seen);
+	}
 	/*
 	 * A line removed from the file: reset its key to the start value, not
 	 * the file's last value.
@@ -652,9 +1111,61 @@ void fx_reload(void)
 				g_fx_start[i];
 		g_fx_from_file[i] = seen[i];
 	}
+	fx_layers_apply();
+	fx_on = g_fxs.fx != 0.0f;
+	int moved = 0;
+
+	for (size_t i = 0; i < FX_NSETTINGS; ++i)
+		moved |= before[i] !=
+			 *(float *)((char *)&g_fxs + FX_SETTINGS[i].at);
+	if (started && moved && !g_chg.left) {
+		memcpy(g_chg.base, before, sizeof(before));
+		g_chg.nmade = g_chg.more = 0;
+		g_chg.left = FX_CHANGE_FRAMES;
+	}
+	/* a back end that does not tick: the line now */
+	if (started && g_chg.left && !g_chg.ticks)
+		fx_change_log();
+	started = 1;
+	spin_unlock(&g_fx_spin);
 	fprintf(stderr, "[recomp] gfx: scene effects %s from %s\n",
-		g_fxs.fx != 0.0f ? "on" : "off", g_fx_file);
+		fx_on ? "on" : "off", g_fx_file);
 }
+
+/* Whether key was set in the environment or the fx file. */
+static int fx_given(const char *key)
+{
+	int idx = fx_index(key);
+
+	return idx >= 0 && (g_fx_env[idx] || g_fx_from_file[idx]);
+}
+
+void gfx_fx_default(const char *key, float v)
+{
+	spin_lock(&g_fx_spin);
+	int idx = fx_index(key);
+
+	if (idx >= 0 && !g_fx_env[idx] && !g_fx_from_file[idx]) {
+		g_fx_start[idx] = v;
+		*(float *)((char *)&g_fxs + FX_SETTINGS[idx].at) = v;
+		fx_layers_apply();
+	}
+	spin_unlock(&g_fx_spin);
+}
+
+float gfx_render_scale(void)
+{
+	spin_lock(&g_fx_spin);
+	float s = g_fxs.render_scale;
+
+	if (!fx_given("render_scale") && fx_given("upscale_scale") &&
+	    g_fxs.upscale >= 0.5f)
+		s = g_fxs.upscale_scale;
+	spin_unlock(&g_fx_spin);
+	return s < 0.33f ? 0.33f : s > 2.0f ? 2.0f : s;
+}
+
+static const char *const k_pass_name[GFX_NPASSES];
 
 void fx_config(void)
 {
@@ -667,6 +1178,8 @@ void fx_config(void)
 			if (*c >= 'a' && *c <= 'z')
 				*c -= 32;
 		const char *v = getenv(name);
+
+		g_fx_env[i] = v && *v;
 		*(float *)((char *)&g_fxs + FX_SETTINGS[i].at) =
 			v && *v ? (float)atof(v) : FX_SETTINGS[i].def;
 	}
@@ -691,19 +1204,43 @@ void fx_config(void)
 		if (cache_dir(dir, sizeof dir))
 			snprintf(g_fx_file, sizeof g_fx_file, "%s/fx.txt", dir);
 	}
+	for (size_t i = 0; i < FX_NLAYERS; ++i) {
+		char name[64];
+		const char *v;
+
+		fx_env_name(name, sizeof(name), FX_LAYERS[i].key);
+		v = getenv(name);
+		g_layers_env[i] = v && *v;
+	}
+	gfx_trace.pass_names = k_pass_name;
+	gfx_trace.npasses = GFX_NPASSES;
+	fx_ht_init();
+	fx_layers_apply();
+#if defined(XI_GFX_VULKAN) && !defined(FFXI_WII) && !defined(__SWITCH__) && \
+	!defined(__ANDROID__) && !defined(FFXI_ANDROID_VULKAN) &&           \
+	!defined(FFXI_MOBILE) && !defined(FFXI_IOS) && !defined(XI_WEB) &&  \
+	!defined(__EMSCRIPTEN__) && !defined(GFX_GL)
+	if (gfx_world_supported())
+		gfx_fx_default("scene", 1.0f);
+#endif
 }
 
 /* --- GPU time per pass --- */
 static const char *const k_pass_name[GFX_NPASSES] = {
-	"sun maps",	"linz/zmip",  "ao",	  "ao rays",  "blur",
-	"temporal",	"gi",	      "bloom",	  "rays",     "comp",
-	"fxaa",		"present",    "world",	  "chars",    "shadow zone",
-	"shadow chars", "post bloom", "post dof", "scene ao", "scene ao trace",
-	"post shafts",	"hdr",	      "lamps",	  "upscale"
+	"sun maps",	"linz/zmip", "ao",	     "ao rays",
+	"blur",		"temporal",  "gi",	     "bloom",
+	"rays",		"comp",	     "fxaa",	     "present",
+	"world",	"chars",     "shadow zone",  "shadow chars",
+	"post bloom",	"post dof",  "scene ao",     "scene ao trace",
+	"post shafts",	"hdr",	     "lamps",	     "upscale",
+	"up wait",	"other",     "game world",   "game ui",
+	"game other",	"post fog",  "shadow verts", "shadow gap",
+	"shadow pixels"
 };
+_Static_assert(GFX_NPASSES <= GFX_TRACE_PASSES, "gfx.h's trace holds them");
 static _Atomic uint64_t g_pass_ns[GFX_NPASSES], g_pass_gpu_ns, g_pass_frames;
-static int g_pass_asked; /* /fx prof turned it on */
-static uint64_t g_pass_since; /* the window's start */
+static _Atomic int g_pass_asked; /* /fx prof turned it on */
+static _Atomic uint64_t g_pass_since; /* the window's start */
 static double g_pass_last[GFX_NPASSES],
 	g_pass_last_gpu; /* last window's ms per frame */
 static uint64_t g_pass_last_frames;
@@ -711,7 +1248,8 @@ static double g_pass_last_secs;
 
 int gfx_pass_timing_on(void)
 {
-	return gfx_profiling || g_pass_asked;
+	return gfx_profiling ||
+	       atomic_load_explicit(&g_pass_asked, memory_order_acquire);
 }
 
 void gfx_pass_add(int pass, uint64_t ns)
@@ -732,9 +1270,9 @@ void gfx_pass_frame(void)
 
 void gfx_pass_timing(int on)
 {
-	if (on && !g_pass_asked)
-		g_pass_since = 0; /* a fresh window */
-	g_pass_asked = on;
+	if (on && !atomic_load_explicit(&g_pass_asked, memory_order_relaxed))
+		atomic_store_explicit(&g_pass_since, 0, memory_order_relaxed);
+	atomic_store_explicit(&g_pass_asked, on != 0, memory_order_release);
 }
 
 void gfx_pass_tick(void)
@@ -742,25 +1280,30 @@ void gfx_pass_tick(void)
 	if (!gfx_pass_timing_on())
 		return;
 	uint64_t now = gfx_now_ns();
-	if (!g_pass_since) {
-		g_pass_since = now;
+	uint64_t since =
+		atomic_load_explicit(&g_pass_since, memory_order_relaxed);
+	if (!since) {
+		atomic_store_explicit(&g_pass_since, now, memory_order_relaxed);
 		for (int i = 0; i < GFX_NPASSES; ++i)
 			atomic_store(&g_pass_ns[i], 0);
 		atomic_store(&g_pass_gpu_ns, 0),
 			atomic_store(&g_pass_frames, 0);
 		return;
 	}
-	if (now - g_pass_since < 2000000000ull)
+	if (now - since < 2000000000ull)
 		return;
 	uint64_t frames = atomic_exchange(&g_pass_frames, 0);
 	double per = frames ? 1e-6 / (double)frames : 0.0;
+
+	spin_lock(&g_pass_spin);
 	for (int i = 0; i < GFX_NPASSES; ++i)
 		g_pass_last[i] =
 			(double)atomic_exchange(&g_pass_ns[i], 0) * per;
 	g_pass_last_gpu = (double)atomic_exchange(&g_pass_gpu_ns, 0) * per;
 	g_pass_last_frames = frames,
-	g_pass_last_secs = (double)(now - g_pass_since) * 1e-9;
-	g_pass_since = now;
+	g_pass_last_secs = (double)(now - since) * 1e-9;
+	spin_unlock(&g_pass_spin);
+	atomic_store_explicit(&g_pass_since, now, memory_order_relaxed);
 	if (gfx_profiling && frames) {
 		char lines[4][96];
 		int n = gfx_pass_report(lines, 4);
@@ -771,27 +1314,37 @@ void gfx_pass_tick(void)
 
 int gfx_pass_report(char (*out)[96], int max)
 {
-	if (!g_pass_last_frames || max < 1)
+	double last[GFX_NPASSES], last_gpu, last_secs;
+	uint64_t last_frames;
+
+	if (max < 1)
+		return 0;
+	spin_lock(&g_pass_spin);
+	last_frames = g_pass_last_frames;
+	last_gpu = g_pass_last_gpu;
+	last_secs = g_pass_last_secs;
+	memcpy(last, g_pass_last, sizeof(last));
+	spin_unlock(&g_pass_spin);
+	if (!last_frames)
 		return 0;
 	double fx = 0.0;
 	for (int i = GFX_PASS_LINZ; i <= GFX_PASS_FXAA; ++i)
-		fx += g_pass_last[i];
+		fx += last[i];
 	int n = 0;
 	snprintf(
 		out[n++], 96,
 		"GPU ms a frame over %.0f s (%llu frames): frame %.2f, sun maps %.2f, effects %.2f",
-		g_pass_last_secs, (unsigned long long)g_pass_last_frames,
-		g_pass_last_gpu, g_pass_last[GFX_PASS_SUN], fx);
+		last_secs, (unsigned long long)last_frames, last_gpu,
+		last[GFX_PASS_SUN], fx);
 	/* the passes that ran, four to a line */
 	int at = 0;
 	for (int i = GFX_PASS_LINZ; i < GFX_NPASSES && n < max; ++i) {
-		if (g_pass_last[i] <= 0.0)
+		if (last[i] <= 0.0)
 			continue;
 		if (!at)
 			out[n][0] = 0;
 		at += snprintf(out[n] + at, at < 96 ? 96 - at : 0, "%s%s %.2f",
-			       at ? ", " : "  ", k_pass_name[i],
-			       g_pass_last[i]);
+			       at ? ", " : "  ", k_pass_name[i], last[i]);
 		if (at > 60)
 			n++, at = 0;
 	}

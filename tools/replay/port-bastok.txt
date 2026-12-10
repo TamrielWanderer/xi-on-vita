@@ -1,0 +1,5 @@
+# Port Bastok at grid L-7, facing the stone stairs and cliffs, at 4:30 in clear weather, as a retail
+# session had it. The lighting visit moved there, so no NPCs or mobs.
+#   python3 tools/replay/replay.py run tools/replay/port-bastok.txt --play port-bastok-dawn
+scenes/home-1.jsonl --home --label home
+scenes/lighting-2.jsonl --label port-bastok-dawn --group cases --zone 236 --at 114.10,8.40,-22.94,126 --hour 4:30 --weather none

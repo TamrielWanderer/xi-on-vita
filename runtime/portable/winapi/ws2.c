@@ -139,6 +139,66 @@ static int host_select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex,
 		plat_sleep_ms(5);
 	}
 }
+#elif !defined(_WIN32) && !defined(__EMSCRIPTEN__) && !defined(FFXI_WII)
+/*
+ * Retry select() on EINTR (for example, SIGPROF from sampler_posix.c) while
+ * keeping the caller's original fd_sets and remaining timeout intact.
+ */
+static int host_select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex,
+		       struct timeval *t)
+{
+	fd_set in_rd, in_wr, in_ex;
+	uint64_t end = 0;
+
+	if (rd)
+		in_rd = *rd;
+	if (wr)
+		in_wr = *wr;
+	if (ex)
+		in_ex = *ex;
+	if (t) {
+		uint64_t dur = 0;
+
+		if (t->tv_sec > 0)
+			dur += (uint64_t)t->tv_sec * 1000000000ull;
+		if (t->tv_usec > 0)
+			dur += (uint64_t)t->tv_usec * 1000ull;
+		end = rt_monotonic_ns() + dur;
+	}
+	for (;;) {
+		struct timeval rem;
+		struct timeval *tp = NULL;
+		int r;
+
+		if (t) {
+			uint64_t now = rt_monotonic_ns();
+			uint64_t left_us =
+				now < end ? (end - now + 999ull) / 1000ull : 0;
+
+			rem.tv_sec = (long)(left_us / 1000000ull);
+			rem.tv_usec = (long)(left_us % 1000000ull);
+			tp = &rem;
+		}
+		r = select(nfds, rd, wr, ex, tp);
+		if (r >= 0 || errno != EINTR)
+			return r;
+		if (t && rt_monotonic_ns() >= end) {
+			if (rd)
+				FD_ZERO(rd);
+			if (wr)
+				FD_ZERO(wr);
+			if (ex)
+				FD_ZERO(ex);
+			return 0;
+		}
+		if (rd)
+			*rd = in_rd;
+		if (wr)
+			*wr = in_wr;
+		if (ex)
+			*ex = in_ex;
+	}
+}
 #else
 #define host_select select
 #endif

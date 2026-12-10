@@ -53,6 +53,13 @@ extern int (*user32_event_hook)(const void *sdl_event, int window_w,
 				int window_h);
 /* Called on the window's thread each time it pumps (dsound.c's report) */
 extern void (*user32_pump_hook)(void);
+/*
+ * Set by the addon host: 1 while the pointer is over one of the overlay's
+ * windows, or the overlay holds it. The overlay draws over the game's own
+ * cursor, so the system pointer shows there even when the game hides it.
+ * Asked on the window's thread each time it pumps.
+ */
+extern int (*user32_overlay_pointer)(void);
 /* Set by host64: the app is going to the background (SDL_EVENT_WILL_ENTER_BACKGROUND: Android, iOS),
  * called from the pump on the game's thread before SDL pauses it, where Android may then end the app
  * without a logout: the game's own save of the character's files. */
@@ -60,9 +67,16 @@ extern void (*user32_background_hook)(void);
 /* Set by Config > Modern: a key (SDL scancode) before anyone else sees it; 1 keeps it from the overlay,
  * DirectInput and the game (Escape cancelling Gamepad's stick recording, not closing the page). */
 extern int (*user32_key_filter)(int scancode, int down);
+/*
+ * Set by Config > Modern: an SDL_Event* after the ImGui overlay, before addon
+ * binds, DirectInput and window messages; 1 consumes it.
+ */
+extern int (*user32_game_event_hook)(const void *sdl_event);
 /* Set by the addon host: runs once when the player quits (the window closing), before the process
  * ends. */
 extern void (*user32_quit_hook)(void);
+/* Runs right before SDL_DestroyWindow tears down a native window. */
+extern void (*user32_destroy_hook)(void *sdl_window);
 /* Set by Config > Modern: hwnd's window (a window, not full screen; desktop Linux) has a size other
  * than the game gave it - the compositor refused it, or resized or tiled the window since - and the
  * game should draw at it. The game has been sent WM_SIZE; the window already has the size. Runs on
