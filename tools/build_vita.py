@@ -375,7 +375,9 @@ def desktop_tools():
     os.environ['XI_AR'] = Path(tc.tool('ar')).as_posix()
     os.environ['XI_TP_DIR'] = str(OUT / 'third_party')
     os.environ['XI_TP_CFLAGS'] = ' '.join(
-        ARCH + ['-ffunction-sections']
+        # thirdparty.py adds -fPIE on Linux. vita-elf-create rejects the
+        # relocations that makes.
+        ARCH + ['-ffunction-sections', '-fno-PIE']
         + [shlex.quote(f) for f in MBEDTLS_CONFIG])
     import build
     import build_posix
