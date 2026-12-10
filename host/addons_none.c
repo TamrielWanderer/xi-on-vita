@@ -249,6 +249,11 @@ int xi_game_rd(uint32_t a, void *out, uint32_t n)
 	(void)a, (void)out, (void)n;
 	return 0;
 }
+uint32_t xi_game_party_member(uint32_t i)
+{
+	(void)i;
+	return 0;
+}
 /*
  * frame.c reads this as "in game", so the world keeps its speed at 60 fps.
  * Out of the world the menus then run at the player's pace, not 30 fps.
