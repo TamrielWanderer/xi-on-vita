@@ -24,10 +24,13 @@
   python tools/build_vita.py host-check [--build <label>]
         compile the host with graphics off and no game code, for CI
   python tools/build_vita.py setup --dir <ux0 root> [--game "<FINAL FANTASY XI folder>"]
-        [--server <name or IP>] [--arg ...]
+        [--trim safe|toau|toau-deep] [--prune] [--server <name or IP>]
+        [--arg ...]
         copy the game to <ux0 root>/data/xi-on-anything/SquareEnix (only
         files that changed), the settings files, and write run.args. <ux0 root> is the memory card mounted
-        over USB (VitaShell, SELECT) or a folder to send later.
+        over USB (VitaShell, SELECT) or a folder to send later. --trim
+        copies less of the game (vita_trim.py lists the levels). --prune
+        deletes what the level leaves out from an earlier copy.
   python tools/build_vita.py deploy --ip <console IP> [file.vpk]
         send a .vpk to ux0:/ over VitaShell's FTP server (SELECT, port 1337).
         Install it from VitaShell.
@@ -54,6 +57,7 @@ import sys
 from pathlib import Path
 
 import vita_toolchain as tc
+import vita_trim
 from vita_toolchain import OUT, ROOT
 
 # On the memory card: run.args, the game, the logs.
@@ -593,6 +597,18 @@ def run_args(a):
     return lines
 
 
+def prune(trim, dest):
+    """Deletes the files on the card that the trim level leaves out."""
+    n = size = 0
+    for p in [p for p in dest.rglob('*') if p.is_file()]:
+        rel = p.relative_to(dest)
+        if (trim.game / rel).is_file() and trim.skips(rel):
+            n += 1
+            size += p.stat().st_size
+            p.unlink()
+    print(f'  {n} files deleted from the card ({size / 1e9:.2f} GB)')
+
+
 def setup(a):
     root = Path(a.dir)
     if not root.is_dir():
@@ -608,11 +624,15 @@ def setup(a):
         # files whose size and time match.
         import build_switch
         viewer = game.parent / 'PlayOnlineViewer'
+        trim = vita_trim.Trim(game, a.trim)
         for folder in [game] + ([viewer] if viewer.is_dir() else []):
             dest = app / 'SquareEnix' / folder.name
+            skip = trim.skips if folder == game else None
             print('copying', folder, 'to', dest, flush=True)
-            n, size = build_switch.copy_tree(folder, dest)
+            n, size = build_switch.copy_tree(folder, dest, skip=skip)
             print(f'  {n} files copied ({size / 1e9:.2f} GB)')
+        if a.prune:
+            prune(trim, app / 'SquareEnix' / game.name)
     shutil.copyfile(ROOT / 'assets' / 'ffxi.reg', app / 'ffxi.reg')
     shutil.copyfile(ROOT / 'platforms/vita/vita.reg', app / 'vita.reg')
     new = run_args(a)
@@ -672,6 +692,8 @@ def main():
     s = sub.add_parser('setup')
     s.add_argument('--dir', required=True)
     s.add_argument('--game')
+    s.add_argument('--trim', choices=vita_trim.LEVELS, default='none')
+    s.add_argument('--prune', action='store_true')
     s.add_argument('--server')
     s.add_argument('--arg', action='append')
     s.set_defaults(fn=setup)
