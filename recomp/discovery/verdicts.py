@@ -27,6 +27,8 @@ BUILDS = {
     0x4b9fcd7a: '2010-03-16',  # FFXi.dll
     0x4a55f863: '2009-07-09',  # FFXiMain.dll
     0x4a55f89d: '2009-07-09',  # FFXi.dll
+    0x6b113b4b: '2026-12-03',  # FFXiMain.dll
+    0x6b113b3a: '2026-12-03',  # FFXi.dll
 }
 
 # NOT_CODE: false function starts (data records decoded as code, or aligned starts inside a real
@@ -205,6 +207,30 @@ VERDICTS = {
     ('ffxi', '2009-07-09'): {
         'NOT_CODE': [0x10006680],
         'REDECODE': [0x10006678],
+        'SWITCHES': {},
+    },
+    # Carried over from 2026-11-02 by newbuild.py carry; re-checked by the
+    # discovery pass.
+    ('ffximain', '2026-12-03'): {
+        'NOT_CODE': [
+            0x1030f680, 0x10310680, 0x103106f0, 0x10312640, 0x103114d0,
+            0x1015d5a0, 0x101b02c8, 0x100658c0, 0x100f48e0, 0x1015eea0,
+            # New in this build (its own gate). Inside `and ebx,0x7fff`
+            # at 0x10320252. A stray pointer in the packer's POL1 data
+            # (0x10a04733) names it.
+            0x10320257,
+        ],
+        'REDECODE': [
+            0x1015d59d, 0x101b02c7, 0x10312638, 0x100658be, 0x10320252,
+        ],
+        'SWITCHES': {
+            0x10006412: 21, 0x10006ff7: 11, 0x1022392d: 9,
+            0x102a8a08: 4, 0x102bc429: 6,
+        },
+    },
+    ('ffxi', '2026-12-03'): {
+        'NOT_CODE': [0x100067d0],
+        'REDECODE': [0x100067c8],
         'SWITCHES': {},
     },
 }
