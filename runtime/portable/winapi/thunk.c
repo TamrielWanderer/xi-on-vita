@@ -219,7 +219,14 @@ void thunk_frame_end(uint32_t frame, uint64_t frame_ns, uint64_t render_wait_ns,
 		gt_watch(plat_thread_id()), watching = 1;
 	GtHold h;
 	gt_take_long_hold(&h);
-	if (frame_ns >= 60000000ull && g_ntouched) {
+#ifdef __vita__
+	/* Most frames are long here: one in 30 is enough for the log. */
+	static unsigned int nlong;
+	int report = frame_ns >= 60000000ull && nlong++ % 30 == 0;
+#else
+	int report = frame_ns >= 60000000ull;
+#endif
+	if (report && g_ntouched) {
 		unsigned top[5], n = 0;
 		uint64_t in_shims = 0;
 		for (unsigned j = 0; j < g_ntouched; ++j) {
