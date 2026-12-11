@@ -83,6 +83,7 @@
 #include "cexi.h"
 #include "gthread.h"
 #include "gwin.h"
+#include "plat.h"
 #include "runtime.h"
 #include "vfs.h"
 
