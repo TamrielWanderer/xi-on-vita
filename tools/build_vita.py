@@ -442,8 +442,12 @@ def translation(a, build, bp):
     # inline (guest.h), as on the desktop.
     warn = ['-w', '-DRT_LOCAL_BASE', '-DRT_FAST_INDIRECT']
     # Each function names itself for the sampler (FFXI_VITA_SAMPLE).
-    if os.environ.get('XI_VITA_FNPROF', '1') == '1':
+    # 2 also notes each function's caller.
+    fnprof = os.environ.get('XI_VITA_FNPROF', '2')
+    if fnprof in ('1', '2'):
         warn.append('-DRT_FN_PROFILE')
+    if fnprof == '2':
+        warn.append('-DRT_FN_CALLERS')
     objs = compile_many(gen_all, 'all', ['-I' + str(ROOT / GEN_ALL)] + warn,
                         jobs)
     objs += compile_many(gen_ffxi, 'ffxi',

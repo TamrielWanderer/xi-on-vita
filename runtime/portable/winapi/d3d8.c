@@ -9862,6 +9862,13 @@ static void scene_present(void)
 
 static uint64_t g_count_draws, g_count_verts;
 
+/* Names the part of a draw that is running, for the Vita's sampler. */
+#if defined(__vita__)
+#define DRAW_AT(part) (rt_prof_at = "draw: " part)
+#else
+#define DRAW_AT(part) ((void)0)
+#endif
+
 #include "d3d8_wii_ui.inc"
 static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 			uint32_t indices, uint32_t index_size, uint32_t up_data,
@@ -9907,6 +9914,8 @@ static void draw(uint32_t prim, uint32_t count, uint32_t start,
 	int half = -1;
 	int pb = 0;
 	uint32_t pb_data = up_data, pb_stride = up_stride;
+
+	DRAW_AT("batch check");
 
 	if (!indices) {
 		if (up_data) {
@@ -10388,8 +10397,10 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 			return;
 	}
 	GfxDraw *d = &g_draw;
+	DRAW_AT("state");
 	if (!build_draw(d))
 		return;
+	DRAW_AT("index range");
 	if (gpu_sites())
 		d->site = draw_site();
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
@@ -10489,11 +10500,14 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 				d->u.stride[d->vs.el[r].stream] =
 					(int32_t)g_dev.cur
 						.stride[d->vs.el[r].stream];
-	} else if (!set_streams(d, first, nverts, up_data, up_stride))
+	} else if (!(DRAW_AT("streams"),
+		     set_streams(d, first, nverts, up_data, up_stride)))
 #else
+	DRAW_AT("streams");
 	if (!set_streams(d, first, nverts, up_data, up_stride))
 #endif
 		return;
+	DRAW_AT("notes");
 	scene_note(d);
 #if !defined(FFXI_WII) && !defined(XI_WII_HOST_TEST)
 	grass_note(d, prim, count, first, indices, up_data);
@@ -10579,7 +10593,9 @@ static void draw_packet(uint32_t prim, uint32_t count, uint32_t start,
 	}
 #endif
 	edge_note_draw(d);
+	DRAW_AT("targets");
 	apply_targets();
+	DRAW_AT("batch or record");
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	const struct GfxNative *zone = NULL;
 

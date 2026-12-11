@@ -1613,6 +1613,9 @@ static void record_draw(const GfxDraw *d)
 		total = ALIGN16(total + idx_bytes);
 	}
 
+#if defined(__vita__)
+	rt_prof_at = "draw: record";
+#endif
 	uint8_t *body = (uint8_t *)rec(OP_DRAW, total);
 	DrawRec *r = (DrawRec *)body;
 	memcpy(r->head, d, sizeof r->head);
@@ -1654,6 +1657,9 @@ static void record_draw(const GfxDraw *d)
 	}
 #endif
 	memcpy(body + tail_off, &d->tex, tail);
+#if defined(__vita__)
+	rt_prof_at = "draw: copy vertices";
+#endif
 	for (int s = 0; s < GFX_NSTREAMS; ++s) {
 		r->data_off[s] = 0;
 		if (data_bytes[s]) {

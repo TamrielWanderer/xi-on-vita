@@ -67,12 +67,34 @@ static struct {
 	uint32_t n;
 } g_samples[SAMPLE_SLOTS];
 static volatile uint32_t g_sample_total;
+/* The same samples by function and caller, where the caller is known. */
+static struct {
+	const char *name, *from;
+	uint32_t n;
+} g_pairs[SAMPLE_SLOTS];
+
+static void pair_note(const char *at, const char *from)
+{
+	uint32_t h =
+		(((uintptr_t)at >> 2) ^ ((uintptr_t)from << 7)) * 2654435761u;
+
+	for (uint32_t k = 0; k < SAMPLE_SLOTS; ++k) {
+		uint32_t i = (h + k) & (SAMPLE_SLOTS - 1u);
+
+		if (!g_pairs[i].name)
+			g_pairs[i].name = at, g_pairs[i].from = from;
+		if (g_pairs[i].name == at && g_pairs[i].from == from) {
+			g_pairs[i].n++;
+			break;
+		}
+	}
+}
 
 static void *sampler(void *arg)
 {
 	(void)arg;
 	for (;;) {
-		const char *at = rt_prof_at;
+		const char *at = rt_prof_at, *from = rt_prof_from;
 		uint32_t h = ((uintptr_t)at >> 2) * 2654435761u;
 
 		sceKernelDelayThread(1000);
@@ -88,6 +110,8 @@ static void *sampler(void *arg)
 				break;
 			}
 		}
+		if (from)
+			pair_note(at, from);
 		g_sample_total++;
 	}
 	return NULL;
@@ -119,7 +143,26 @@ static void sample_log(void)
 		g_samples[best].n = 0;
 	}
 	fprintf(stderr, "%s\n", line);
+	o = snprintf(line, sizeof(line), "[vita] callers:");
+	for (int rank = 0; rank < 24; ++rank) {
+		uint32_t best = SAMPLE_SLOTS;
+
+		for (uint32_t i = 0; i < SAMPLE_SLOTS; ++i)
+			if (g_pairs[i].n && (best == SAMPLE_SLOTS ||
+					     g_pairs[i].n > g_pairs[best].n))
+				best = i;
+		if (best == SAMPLE_SLOTS || o > (int)sizeof(line) - 100)
+			break;
+		o += snprintf(line + o, sizeof(line) - (size_t)o,
+			      " %s<%s %.1f%%", g_pairs[best].name,
+			      g_pairs[best].from,
+			      100.0 * g_pairs[best].n / total);
+		g_pairs[best].n = 0;
+	}
+	if (o > 16)
+		fprintf(stderr, "%s\n", line);
 	memset(g_samples, 0, sizeof(g_samples));
+	memset(g_pairs, 0, sizeof(g_pairs));
 	g_sample_total = 0;
 }
 

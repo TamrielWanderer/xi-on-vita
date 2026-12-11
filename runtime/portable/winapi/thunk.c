@@ -281,6 +281,7 @@ void thunk_frame_end(uint32_t frame, uint64_t frame_ns, uint64_t render_wait_ns,
 volatile uint32_t thunk_calls;
 const char *volatile thunk_last;
 const char *volatile rt_prof_at;
+const char *volatile rt_prof_from;
 #endif
 
 static int dispatch(Guest *g, uint32_t target, uint32_t idx)
@@ -399,11 +400,13 @@ int thunk_dispatch(Guest *g, uint32_t target)
 #ifdef __vita__
 	if (!scope) {
 		/* The sampler sees the shim, then its caller again. */
-		const char *was = rt_prof_at;
+		const char *was = rt_prof_at, *was_from = rt_prof_from;
 
+		rt_prof_from = was;
 		rt_prof_at = g_thunks[idx].name;
 		r = dispatch(g, target, idx);
 		rt_prof_at = was;
+		rt_prof_from = was_from;
 		return r;
 	}
 #endif

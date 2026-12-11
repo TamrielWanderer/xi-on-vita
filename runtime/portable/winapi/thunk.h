@@ -70,6 +70,7 @@ extern volatile uint32_t thunk_calls;
 extern const char *volatile thunk_last;
 /* The translated function or shim running now (RT_FN_PROFILE, guest.h). */
 extern const char *volatile rt_prof_at;
+extern const char *volatile rt_prof_from;
 #endif
 void thunk_frame_end(uint32_t frame, uint64_t frame_ns, uint64_t render_wait_ns,
 		     uint64_t lock_wait_ns);
