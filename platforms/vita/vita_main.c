@@ -351,7 +351,7 @@ int main(int argc, char **argv)
 	net_start();
 
 	args[n++] = argc > 0 && argv[0] ? argv[0] : (char *)"xi-on-anything";
-	n += read_args(APP_DIR "/run.args", args + n, MAX_ARGS - 12 - n);
+	n += read_args(APP_DIR "/run.args", args + n, MAX_ARGS - 20 - n);
 
 	/*
 	 * 30 frames a second unless run.args sets a rate. With frame delta
@@ -366,6 +366,11 @@ int main(int argc, char **argv)
 	if (!has_arg(n, args, "--lod")) {
 		args[n++] = "--lod";
 		args[n++] = "game";
+	}
+	/* Half the game's draw distance, the least the host takes. */
+	if (!has_arg(n, args, "--draw-distance")) {
+		args[n++] = "--draw-distance";
+		args[n++] = "0.5";
 	}
 	if (!has_arg(n, args, "--game") && is_dir(game)) {
 		args[n++] = "--game";
