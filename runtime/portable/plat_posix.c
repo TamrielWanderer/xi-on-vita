@@ -872,6 +872,9 @@ static void *thread_entry(void *p)
 #endif
 	ThreadStart s = *(ThreadStart *)p;
 	free(p);
+#ifdef __vita__
+	vita_thread_cores();
+#endif
 #ifdef FFXI_WII
 	int slot = wii_stack_paint(&s);
 #endif

@@ -15,5 +15,9 @@ void vita_release(void);
 /* ms ~0u: no timeout. May return early. */
 void vita_wait32(volatile uint32_t *addr, uint32_t expected, uint32_t ms);
 void vita_wake_all32(volatile uint32_t *addr);
+/* Asks for the fourth core once, from the main thread, and logs the answer. */
+void vita_cores_init(void);
+/* Lets the calling thread use the fourth core if vita_cores_init got it. */
+void vita_thread_cores(void);
 /* Waits that ended on a recheck with the value changed and no wake seen. */
 extern volatile uint32_t vita_wait_missed;

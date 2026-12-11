@@ -16,11 +16,14 @@
  */
 #include <pthread.h>
 #include <sched.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
+#include <psp2/kernel/cpu.h>
 #include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
 
 #include <kubridge.h>
 
@@ -270,4 +273,41 @@ void vita_wake_all32(volatile uint32_t *addr)
 	pthread_mutex_lock(&g_wait_lock[b]);
 	pthread_cond_broadcast(&g_wait_cond[b]);
 	pthread_mutex_unlock(&g_wait_lock[b]);
+}
+
+/*
+ * The fourth core. The system keeps it for itself unless a plugin such as
+ * CapUnlocker lets applications use it. Each thread then asks for all four,
+ * since a new thread starts with the three user cores.
+ */
+static int g_cores_mask;
+
+void vita_cores_init(void)
+{
+	const char *e = getenv("FFXI_VITA_CORE4");
+	int all = SCE_KERNEL_CPU_MASK_USER_ALL | SCE_KERNEL_CPU_MASK_SYSTEM;
+	int r;
+
+	if (e && e[0] == '0') {
+		fprintf(stderr,
+			"[vita] fourth core: off (FFXI_VITA_CORE4=0)\n");
+		return;
+	}
+	r = sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), all);
+	if (r < 0) {
+		fprintf(stderr,
+			"[vita] fourth core: not available (%08x), three cores in use\n",
+			(unsigned int)r);
+		return;
+	}
+	g_cores_mask = all;
+	fprintf(stderr,
+		"[vita] fourth core: available, threads may use all four\n");
+}
+
+void vita_thread_cores(void)
+{
+	if (g_cores_mask)
+		sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),
+						     g_cores_mask);
 }

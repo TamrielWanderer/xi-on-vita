@@ -402,6 +402,11 @@ int main(int argc, char **argv)
 
 	args[n++] = argc > 0 && argv[0] ? argv[0] : (char *)"xi-on-anything";
 	n += read_args(APP_DIR "/run.args", args + n, MAX_ARGS - 20 - n);
+	/* After run.args, which may turn the fourth core off. */
+	vita_cores_init();
+	fprintf(stderr, "[vita] clocks: CPU %d MHz, bus %d MHz, GPU %d MHz\n",
+		scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
+		scePowerGetGpuClockFrequency());
 
 	/*
 	 * 30 frames a second unless run.args sets a rate. With frame delta
