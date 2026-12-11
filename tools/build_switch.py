@@ -465,16 +465,10 @@ def sd_root(value):
     return root
 
 
-def pending(src, dst, skip=None):
+def pending(src, dst):
     """(every file under src, [(file, its copy under dst, its stat)] for those copy_tree would copy: missing,
-    or a different size or time) and how many more bytes dst's disk needs
-    for them.
-
-    skip(path inside src) is true for a file to leave out.
-    """
+    or a different size or time) and how many more bytes dst's disk needs for them."""
     files = [p for p in src.rglob('*') if p.is_file()]
-    if skip:
-        files = [p for p in files if not skip(p.relative_to(src))]
     todo, more = [], 0
     for p in files:
         out = dst / p.relative_to(src)
@@ -507,10 +501,8 @@ def tree_signature(src):
     return h.hexdigest()
 
 
-def copy_tree(src, dst, workers=4, skip=None):
+def copy_tree(src, dst, workers=4):
     """Copies src into dst, only files whose size or modification time differ.
-
-    skip(path inside src) is true for a file to leave out.
 
     A resumed copy or a game update sends only what changed. Returns (files
     copied, bytes copied).
@@ -520,7 +512,7 @@ def copy_tree(src, dst, workers=4, skip=None):
     files). A file cut short still differs in size or time from its source,
     so the next run sends it again.
     """
-    files, todo, _ = pending(src, dst, skip)
+    files, todo, _ = pending(src, dst)
     made = set()
     for _, out, _ in todo:
         if out.parent not in made:

@@ -53,35 +53,6 @@ The translation alone, once the game is prepared (`tools/prepare.py`):
 python3 tools/build_vita.py gen               # compiles it, prints its size
 ```
 
-## A smaller copy of the game
-
-The whole game is about 15 GB. `setup --trim <level>` copies less:
-
-| Level | Leaves out | Game folder |
-| --- | --- | --- |
-| `none` | nothing | 15.0 GB |
-| `safe` | DATs no file table lists, the Windows config tools | 14.6 GB |
-| `toau` | also `ROM5` to `ROM9` and `sound5` to `sound9` | 13.3 GB |
-| `toau-deep` | also later models, animations and effects in `ROM` | 10.9 GB |
-
-```bash
-python3 tools/build_vita.py setup --dir <ux0 root> --game "<game folder>" --trim toau
-python3 tools/vita_trim.py "<game folder>" --level toau --log host64.log
-```
-
-- The per-expansion folders are small. Most later content is in `ROM`,
-  mixed with menus and text the game always needs. `toau-deep` picks
-  files there by id (above Aht Urhgan's last) and by what they hold.
-- The server must keep players out of what is left out. On LandSandBoat
-  set `RESTRICT_CONTENT = 1` and the later `ENABLE_` settings to 0 in
-  `settings/main.lua`. Its tagging is not complete.
-- `--prune` deletes what the level leaves out from an earlier copy.
-- `vita_trim.py --log` lists left-out files the game failed to open. Run
-  `setup` again with a lower level to put them back.
-
-Sizes are from a 2026-11 install. No trimmed copy has been run. What the
-game does when a left-out file is asked for is not known.
-
 ## Build settings
 
 | Setting | What |
