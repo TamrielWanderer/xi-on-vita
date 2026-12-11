@@ -358,8 +358,11 @@ extern RT_HOT_GLOBAL uint32_t rt_rd __asm__(RT_ASM_SYM("rt_reloc_delta"));
 #ifdef RT_FN_PROFILE
 extern const char *volatile rt_prof_at;
 #define RT_PROF_MARK (rt_prof_at = __func__, 0u)
+/* Again after each call returns, so the caller's own time is its own. */
+#define RT_PROF_HERE rt_prof_at = __func__;
 #else
 #define RT_PROF_MARK 0
+#define RT_PROF_HERE
 #endif
 
 #define REGS_DECL                                                                                    \
@@ -369,6 +372,7 @@ extern const char *volatile rt_prof_at;
 		RT_PROF_MARK; /* back edges taken here while another thread waited (RT_SAFEPOINT) */ \
 	(void)af, (void)rt_sp_n
 #define REGS_LOAD     \
+	RT_PROF_HERE  \
 	eax = g->eax; \
 	ecx = g->ecx; \
 	edx = g->edx; \
@@ -420,6 +424,7 @@ extern const char *volatile rt_prof_at;
 	g->edi = edi;   \
 	g->df = (uint8_t)df
 #define REGS_LOAD_CALL \
+	RT_PROF_HERE   \
 	eax = g->eax;  \
 	ecx = g->ecx;  \
 	edx = g->edx;  \
@@ -477,6 +482,7 @@ extern const char *volatile rt_prof_at;
 	} while (0)
 #define REGS_GET(m)                   \
 	do {                          \
+		RT_PROF_HERE          \
 		if ((m) & 0x01u)      \
 			eax = g->eax; \
 		if ((m) & 0x02u)      \
@@ -540,6 +546,7 @@ void rt_regs_off(uint32_t at, unsigned reg, uint32_t mine, uint32_t left);
 	} while (0)
 #define REGS_LOAD_NF          \
 	do {                  \
+		RT_PROF_HERE  \
 		eax = g->eax; \
 		ecx = g->ecx; \
 		edx = g->edx; \
@@ -580,6 +587,7 @@ void rt_regs_off(uint32_t at, unsigned reg, uint32_t mine, uint32_t left);
 	} while (0)
 #define REGS_LOAD_M(m)                \
 	do {                          \
+		RT_PROF_HERE          \
 		if ((m) & 0x001u)     \
 			eax = g->eax; \
 		if ((m) & 0x002u)     \
