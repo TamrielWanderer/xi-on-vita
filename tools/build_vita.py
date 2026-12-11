@@ -393,6 +393,16 @@ MBEDTLS_CONFIG = [
 ]
 
 
+def fast_paths():
+    """Turns on the native replacements for the game's hottest functions.
+
+    Posing, matrix math, _ftol, lighting and the menus, as the Linux build
+    has them.
+    """
+    os.environ.setdefault('XI_TRANSLATE_PORTABLE_WII', '1')
+    os.environ.setdefault('XI_RECOMP_X87CMP', '1')
+
+
 def check_wraps(build):
     """Stops when the translation on disk lacks a wrap build.h will name."""
     funcs = ROOT / GEN_ALL / 'funcs.h'
@@ -412,10 +422,7 @@ def translation(a, build, bp):
         raise SystemExit('prepare the game first: python tools/prepare.py '
                          '--game "<FINAL FANTASY XI folder>"')
     print(f'game build {build.BUILD["build"]}', flush=True)
-    # Native replacements for the game's hottest functions (posing, matrix
-    # math, _ftol, lighting, the menus), as the Linux build has them.
-    os.environ.setdefault('XI_TRANSLATE_PORTABLE_WII', '1')
-    os.environ.setdefault('XI_RECOMP_X87CMP', '1')
+    fast_paths()
     if a.no_translate:
         check_wraps(build)
     if not a.no_translate:
@@ -552,6 +559,10 @@ def host(a):
                          + '\n(docs/platforms/vita-dev.md, Milestones)')
     OUT.mkdir(parents=True, exist_ok=True)
     build, bp, thirdparty = desktop_tools()
+    # build.h before the host is compiled: it reads the wraps from it.
+    fast_paths()
+    if build.BUILD is not None:
+        build.write_build_h()
     objs = host_objects(bp, thirdparty, gfx, null_gfx)
     objs += translation(a, build, bp)
     libs = ([thirdparty.archive('mbedtls')]
