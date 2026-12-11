@@ -59,6 +59,14 @@ typedef struct GtHold {
 	uint32_t tid;
 	const char *in;
 } GtHold;
+#ifdef __vita__
+/*
+ * The stall log's: whether the lock is held, by which thread, for how long,
+ * and how many times it has been taken.
+ */
+void gt_progress(uint32_t *held, uint32_t *tid, uint32_t *held_ms,
+		 uint32_t *takes);
+#endif
 void gt_watch(uint32_t tid);
 void gt_note_shim(const char *name, uint64_t ns);
 void gt_take_long_hold(GtHold *h);

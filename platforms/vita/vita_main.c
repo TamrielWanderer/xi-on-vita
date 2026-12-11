@@ -31,6 +31,9 @@
 #include <kubridge.h>
 
 #include "../../host/frame.h"
+#include "../../runtime/portable/gfx/gfx_queue.h"
+#include "../../runtime/portable/gthread.h"
+#include "../../runtime/portable/winapi/thunk.h"
 
 int xi_host_main(int argc, char **argv);
 int main(int argc, char **argv);
@@ -51,6 +54,30 @@ unsigned int sceUserMainThreadStackSize = 2 * MB;
  * and what the main thread is doing, logged every 10 seconds.
  */
 static SceUID g_main_thread;
+
+/*
+ * What moved since the last line: the game's calls into the runtime, takes
+ * of the guest lock and the render thread's commands. A stall shows as
+ * counts that stand still, with who holds the lock.
+ */
+static void progress_log(void)
+{
+	static uint32_t calls_was, takes_was, ops_was;
+	uint32_t held, tid, held_ms, takes, head, tail, op, ops;
+	uint32_t calls = thunk_calls;
+	const char *last = thunk_last;
+
+	gt_progress(&held, &tid, &held_ms, &takes);
+	gfxq_progress(&head, &tail, &op, &ops);
+	fprintf(stderr,
+		"[vita] progress: %u runtime calls (last %s), guest lock taken %u times, %s by thread %x for %u ms, render thread ran %u commands (queue %u to %u, in %u)\n",
+		(unsigned int)(calls - calls_was), last ? last : "none",
+		(unsigned int)(takes - takes_was), held ? "held" : "last held",
+		(unsigned int)tid, (unsigned int)held_ms,
+		(unsigned int)(ops - ops_was), (unsigned int)tail,
+		(unsigned int)head, (unsigned int)op);
+	calls_was = calls, takes_was = takes, ops_was = ops;
+}
 
 static void *mem_log(void *arg)
 {
@@ -75,6 +102,7 @@ static void *mem_log(void *arg)
 			(unsigned int)th.status, (unsigned int)th.waitType,
 			(unsigned int)th.waitId,
 			(unsigned int)(th.runClocks / 1000));
+		progress_log();
 		sceKernelDelayThread(10 * 1000 * 1000);
 	}
 	return NULL;

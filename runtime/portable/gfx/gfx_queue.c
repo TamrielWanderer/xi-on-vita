@@ -435,6 +435,14 @@ static void done(void)
 
 static volatile uint32_t g_cur_op,
 	g_ops_run; /* what the render thread is running (the stall watchdog's) */
+
+#ifdef __vita__
+/* The stall log's: the queue's ends and what the render thread runs. */
+void gfxq_progress(uint32_t *head, uint32_t *tail, uint32_t *op, uint32_t *ops)
+{
+	*head = g_head, *tail = g_tail, *op = g_cur_op, *ops = g_ops_run;
+}
+#endif
 static void call_wait(GfxqCall *c);
 static void nop_call(GfxqCall *c)
 {

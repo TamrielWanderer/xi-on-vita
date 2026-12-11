@@ -64,6 +64,11 @@ extern void (*thunk_scope)(const char *name, int enter);
 extern uint32_t thunk_prof_thread;
 void thunk_prof_report(void);
 /* The game thread's frame ended (gfx_queue.c): logs a long one with its top shims (FFXI_PROFILE), and starts the next. */
+#ifdef __vita__
+/* Shims entered by any thread, and the last one's name (the stall log's). */
+extern volatile uint32_t thunk_calls;
+extern const char *volatile thunk_last;
+#endif
 void thunk_frame_end(uint32_t frame, uint64_t frame_ns, uint64_t render_wait_ns,
 		     uint64_t lock_wait_ns);
 /* Logs every bound import that has no shim yet; returns how many. */

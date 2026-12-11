@@ -34,6 +34,10 @@
 #include "../gfx.h"
 
 int gfxq_init(void *sdl_window, int vsync);
+#ifdef __vita__
+/* The stall log's: the queue's ends and what the render thread runs. */
+void gfxq_progress(uint32_t *head, uint32_t *tail, uint32_t *op, uint32_t *ops);
+#endif
 void gfxq_resize(uint32_t w, uint32_t h);
 GfxBuf *gfxq_buf_create(uint32_t size);
 void gfxq_buf_destroy(GfxBuf *b);

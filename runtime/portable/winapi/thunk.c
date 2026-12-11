@@ -277,6 +277,11 @@ void thunk_frame_end(uint32_t frame, uint64_t frame_ns, uint64_t render_wait_ns,
 	g_frame_tag++, g_ntouched = 0;
 }
 
+#ifdef __vita__
+volatile uint32_t thunk_calls;
+const char *volatile thunk_last;
+#endif
+
 static int dispatch(Guest *g, uint32_t target, uint32_t idx)
 {
 	const Thunk *t = &g_thunks[idx];
@@ -290,6 +295,9 @@ static int dispatch(Guest *g, uint32_t target, uint32_t idx)
 #endif
 	if (gt_hold_log)
 		gt_shim_in(g_thunks[idx].name);
+#ifdef __vita__
+	thunk_calls++, thunk_last = t->name;
+#endif
 	if (pre && s)
 		pre(idx);
 	if (!s) {

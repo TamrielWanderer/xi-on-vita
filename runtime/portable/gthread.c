@@ -39,6 +39,9 @@ static GT_ALIGN64 uint32_t g_seq;
 static GT_ALIGN64 uint32_t g_game_wants;
 static GT_ALIGN64 uint32_t g_hungry;
 static GT_ALIGN64 uint64_t g_acquired_at;
+#ifdef __vita__
+static volatile uint32_t g_holder, g_takes; /* the stall log's */
+#endif
 
 static inline uint32_t load32_sc(const uint32_t *p)
 {
@@ -281,6 +284,9 @@ void gt_lock(void)
 		g_acquired_at = rt_monotonic_ns();
 		t_hold_in = NULL;
 		t_hold_in_ns = 0;
+#ifdef __vita__
+		g_holder = plat_thread_id(), g_takes++;
+#endif
 		return;
 	}
 
@@ -299,6 +305,9 @@ void gt_lock(void)
 	g_acquired_at = rt_monotonic_ns();
 	t_hold_in = NULL;
 	t_hold_in_ns = 0;
+#ifdef __vita__
+	g_holder = plat_thread_id(), g_takes++;
+#endif
 	if (!gt_hold_log)
 		return;
 	g_hold_tid = plat_thread_id();
@@ -311,6 +320,17 @@ void gt_lock(void)
 		memset(&g_worst, 0, sizeof(g_worst));
 	}
 }
+
+#ifdef __vita__
+void gt_progress(uint32_t *held, uint32_t *tid, uint32_t *held_ms,
+		 uint32_t *takes)
+{
+	*held = plat_load32(&g_word);
+	*tid = g_holder;
+	*held_ms = (uint32_t)((rt_monotonic_ns() - g_acquired_at) / 1000000u);
+	*takes = g_takes;
+}
+#endif
 
 void gt_note_shim(const char *name, uint64_t ns)
 {
