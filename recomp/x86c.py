@@ -484,7 +484,8 @@ class FunctionTranslator(wii_cuts.WiiCuts):
                 code = bytearray(self.ctx.read(target, n))
                 if len(code) != n:
                     continue
-                if tuple(sorted(a - target for a in self.ctx.relocs if target <= a < target + n)) != relocs:
+                at = self.ctx.relocs_in(target, n)
+                if tuple(a - target for a in at) != relocs:
                     continue
                 if call is not None:
                     to = (target + call + 4 + int.from_bytes(code[call:call + 4], 'little')) & 0xFFFFFFFF

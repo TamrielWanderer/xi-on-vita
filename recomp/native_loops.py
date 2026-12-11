@@ -41,7 +41,7 @@ def masked(ctx, at, loop):
     """
     n = loop['length']
     code = bytearray(ctx.read(at, n))
-    rel = sorted(a - at for a in ctx.relocs if at <= a < at + n)
+    rel = [a - at for a in ctx.relocs_in(at, n)]
     if tuple(rel) != loop['relocs']:
         return None
     for r in rel:
