@@ -401,8 +401,12 @@ int main(int argc, char **argv)
 	setenv("FFXI_DISCORD", "0", 0);
 	setenv("FFXI_FX", "0", 0);
 	setenv("FFXI_FPS", "0", 0);
-	/* The frame's cost by part, in the log, while the port is tuned. */
-	setenv("FFXI_PROFILE", "1", 0);
+	/*
+	 * The frame rate and the busiest functions, in the log, while the
+	 * port is tuned. FFXI_PROFILE times every shim, which costs too much
+	 * here to leave on.
+	 */
+	setenv("FFXI_GXM_STATS", "1", 0);
 	setenv("FFXI_VITA_SAMPLE", "1", 0);
 	args[n] = NULL;
 

@@ -98,6 +98,7 @@ struct prof {
 	int cur;
 };
 static struct prof g_prof;
+static int g_stats; /* FFXI_GXM_STATS or FFXI_PROFILE: the frame log */
 static uint32_t g_failures;
 static uint32_t g_frame;
 
@@ -2058,11 +2059,11 @@ void gfx_draw(const GfxDraw *d)
 
 	if (!g_ready || !d->count)
 		return;
-	t0 = gfx_profiling ? gfx_now_ns() : 0;
+	t0 = g_stats ? gfx_now_ns() : 0;
 	draw_encode(d);
 	g_prof.draws++;
 	g_prof.by[g_prof.cur].draws++;
-	if (gfx_profiling)
+	if (g_stats)
 		g_prof.draw_ns += gfx_now_ns() - t0;
 }
 
@@ -2240,7 +2241,7 @@ void gfx_present(GfxTex *bb)
 	g_frame++;
 	g_ring_at = 0;
 	trash_collect();
-	if (gfx_profiling)
+	if (g_stats)
 		prof_frame(t0);
 }
 
@@ -2281,6 +2282,8 @@ int gfx_init(void *sdl_window, int vsync)
 	if (g_ctx)
 		return 0;
 	gfx_profiling = prof && prof[0] && prof[0] != '0';
+	prof = getenv("FFXI_GXM_STATS");
+	g_stats = gfx_profiling || (prof && prof[0] && prof[0] != '0');
 	g_vsync = vsync;
 
 	STEP("sceGxmInitialize");
