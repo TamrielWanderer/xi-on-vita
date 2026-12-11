@@ -14,6 +14,10 @@
 #include "sampler.h"
 #include "../winapi/thunk.h"
 #endif
+#if defined(__vita__)
+/* The part of the game thread's work running now (thunk.h). */
+extern const char *volatile rt_prof_at;
+#endif
 
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/emscripten.h>
