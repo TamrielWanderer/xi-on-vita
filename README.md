@@ -71,7 +71,7 @@ LandSandBoat server on the local network:
 | Graphics | The GXM renderer draws the world, characters and menus. Characters are skinned on NEON. A few effects are still missing (depth bias, region clip). |
 | Speed | About 11 to 15 fps in the open world, up to 40 in menus and quiet spots, about 6 in heavy scenes. The goal is 30. |
 | Sound | Title music plays. Sound in the world is not confirmed yet. |
-| Stability | The game hung now and then. A fix for lost thread wake-ups is in and has held for three runs. It needs more runs to confirm. |
+| Stability | The game hung now and then. A fix for lost thread wake-ups is in and has held for two runs. It needs more runs to confirm. |
 | Second core for drawing | Can be switched on with `FFXI_D3D_WORKER=1` in `run.args`. Not tested yet. |
 
 > [!NOTE]
