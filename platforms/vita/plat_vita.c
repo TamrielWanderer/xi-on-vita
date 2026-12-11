@@ -226,27 +226,39 @@ static uint32_t wait_bucket(uintptr_t a)
 	return (uint32_t)((a >> 2) ^ (a >> 9)) & (WAIT_BUCKETS - 1u);
 }
 
+/* Waits that ended on the recheck with the value changed and no wake seen. */
+volatile uint32_t vita_wait_missed;
+
+/*
+ * A wait with no limit still rechecks the value every 100 ms, so a wake
+ * that never arrives delays a thread and does not hang it.
+ */
+#define WAIT_RECHECK_MS 100u
+
 void vita_wait32(volatile uint32_t *addr, uint32_t expected, uint32_t ms)
 {
 	uint32_t b = wait_bucket((uintptr_t)addr);
+	uint32_t slice = ms < WAIT_RECHECK_MS ? ms : WAIT_RECHECK_MS;
 
 	pthread_mutex_lock(&g_wait_lock[b]);
-	if (__atomic_load_n(addr, __ATOMIC_SEQ_CST) == expected) {
-		if (ms == ~0u) {
-			pthread_cond_wait(&g_wait_cond[b], &g_wait_lock[b]);
-		} else {
-			struct timespec t;
+	while (__atomic_load_n(addr, __ATOMIC_SEQ_CST) == expected) {
+		struct timespec t;
+		int r;
 
-			clock_gettime(CLOCK_REALTIME, &t);
-			t.tv_sec += (time_t)(ms / 1000);
-			t.tv_nsec += (long)(ms % 1000) * 1000000L;
-			if (t.tv_nsec >= 1000000000L) {
-				t.tv_nsec -= 1000000000L;
-				++t.tv_sec;
-			}
-			pthread_cond_timedwait(&g_wait_cond[b], &g_wait_lock[b],
-					       &t);
+		clock_gettime(CLOCK_REALTIME, &t);
+		t.tv_sec += (time_t)(slice / 1000);
+		t.tv_nsec += (long)(slice % 1000) * 1000000L;
+		if (t.tv_nsec >= 1000000000L) {
+			t.tv_nsec -= 1000000000L;
+			++t.tv_sec;
 		}
+		r = pthread_cond_timedwait(&g_wait_cond[b], &g_wait_lock[b],
+					   &t);
+		if (!r || ms != ~0u)
+			break;
+		if (__atomic_load_n(addr, __ATOMIC_SEQ_CST) != expected)
+			__atomic_add_fetch(&vita_wait_missed, 1,
+					   __ATOMIC_RELAXED);
 	}
 	pthread_mutex_unlock(&g_wait_lock[b]);
 }

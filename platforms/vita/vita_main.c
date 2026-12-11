@@ -31,6 +31,7 @@
 #include <kubridge.h>
 
 #include "../../host/frame.h"
+#include "plat_vita.h"
 #include "../../runtime/portable/gfx/gfx_queue.h"
 #include "../../runtime/portable/gthread.h"
 #include "../../runtime/portable/winapi/thunk.h"
@@ -173,7 +174,7 @@ static void sample_log(void)
  */
 static void progress_log(void)
 {
-	static uint32_t calls_was, takes_was, ops_was, stalls;
+	static uint32_t calls_was, takes_was, ops_was, stalls, lines;
 	uint32_t held, tid, held_ms, takes, head, tail, op, ops;
 	uint32_t calls = thunk_calls;
 	const char *last = thunk_last;
@@ -187,8 +188,14 @@ static void progress_log(void)
 		(unsigned int)tid, (unsigned int)held_ms,
 		(unsigned int)(ops - ops_was), (unsigned int)tail,
 		(unsigned int)head, (unsigned int)op);
-	/* Nothing drawn for 10 seconds: say where every thread is. */
-	if (ops == ops_was && ops && stalls++ < 6)
+	if (vita_wait_missed)
+		fprintf(stderr, "[vita] %u waits ended with no wake seen\n",
+			(unsigned int)vita_wait_missed);
+	/*
+	 * Where every thread is: when nothing was drawn for 10 seconds, and
+	 * once a minute for a thread that hangs while the game goes on.
+	 */
+	if ((ops == ops_was && ops && stalls++ < 6) || ++lines % 6 == 0)
 		gt_threads_log();
 	calls_was = calls, takes_was = takes, ops_was = ops;
 }

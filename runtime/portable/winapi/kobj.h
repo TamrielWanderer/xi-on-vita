@@ -53,6 +53,10 @@ int k_semaphore_release(uint32_t h, int32_t n, int32_t *previous);
 #define K_WAIT_TIMEOUT 0x00000102u
 #define K_WAIT_FAILED 0xFFFFFFFFu
 uint32_t k_wait(const uint32_t *handles, uint32_t n, int all, uint32_t ms);
+#ifdef __vita__
+#include <stddef.h>
+void k_describe(uint32_t h, char *out, size_t n);
+#endif
 
 /* Threads. */
 uint32_t k_thread_create(uint32_t start, uint32_t param, int suspended,

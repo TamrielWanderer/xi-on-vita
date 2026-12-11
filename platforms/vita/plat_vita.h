@@ -15,3 +15,5 @@ void vita_release(void);
 /* ms ~0u: no timeout. May return early. */
 void vita_wait32(volatile uint32_t *addr, uint32_t expected, uint32_t ms);
 void vita_wake_all32(volatile uint32_t *addr);
+/* Waits that ended on a recheck with the value changed and no wake seen. */
+extern volatile uint32_t vita_wait_missed;

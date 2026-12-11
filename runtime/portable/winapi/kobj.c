@@ -7,6 +7,8 @@
 #include "kobj.h"
 #include "../plat.h"
 
+#include <stdio.h>
+
 #define MAX_HANDLES 8192u
 #define HANDLE_BASE 0x100u
 
@@ -55,6 +57,26 @@ static KObject *get(uint32_t h)
 	uint32_t i = (h - HANDLE_BASE) / 4;
 	return i < MAX_HANDLES ? g_slots[i] : NULL;
 }
+
+#ifdef __vita__
+/* For the stall log: what a handle is and why a wait on it would block. */
+void k_describe(uint32_t h, char *out, size_t n)
+{
+	static const char *const kinds[] = {
+		"free",	     "file",   "find",	       "event", "mutex",
+		"semaphore", "thread", "registry key", "other"
+	};
+	const KObject *o = get(h);
+
+	if (!o)
+		snprintf(out, n, "%x no object", (unsigned int)h);
+	else
+		snprintf(out, n,
+			 "%x %s signaled %d manual %d count %d owner %x",
+			 (unsigned int)h, kinds[o->kind], o->signaled,
+			 o->manual, (int)o->count, (unsigned int)o->owner);
+}
+#endif
 
 static uint32_t insert(KObject *o)
 {

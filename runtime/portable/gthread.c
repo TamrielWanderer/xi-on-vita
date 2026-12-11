@@ -11,6 +11,8 @@
 #include "plat.h"
 #ifdef __vita__
 #include <psp2/kernel/threadmgr.h>
+
+#include "winapi/kobj.h"
 #endif
 #if defined(__APPLE__) || defined(__linux__)
 #include <dlfcn.h>
@@ -510,6 +512,39 @@ static void list_put(GThread *t, GThread *was)
 		}
 }
 
+/* What a blocked thread waits for, and who has it. */
+static void waits_on_log(const GThread *t)
+{
+	const char *shim = t->in_shim ? t->in_shim : "";
+	char what[96];
+
+	if (strstr(shim, "EnterCriticalSection")) {
+		uint32_t cs = t->in_args[0];
+
+		fprintf(stderr,
+			"[vita]   thread id %x wants section %08x: owner %x, entered %u times\n",
+			(unsigned int)t->tid, (unsigned int)cs,
+			(unsigned int)rd32(cs + 12),
+			(unsigned int)rd32(cs + 8));
+	} else if (strstr(shim, "WaitForSingleObject")) {
+		k_describe(t->in_args[0], what, sizeof(what));
+		fprintf(stderr, "[vita]   thread id %x waits for %s\n",
+			(unsigned int)t->tid, what);
+	} else if (strstr(shim, "WaitForMultipleObjects")) {
+		uint32_t n = t->in_args[0] < 4 ? t->in_args[0] : 4;
+
+		for (uint32_t i = 0; i < n; ++i) {
+			k_describe(rd32(t->in_args[1] + 4 * i), what,
+				   sizeof(what));
+			fprintf(stderr, "[vita]   thread id %x waits for %s\n",
+				(unsigned int)t->tid, what);
+		}
+	} else {
+		fprintf(stderr, "[vita]   thread id %x\n",
+			(unsigned int)t->tid);
+	}
+}
+
 void gt_threads_log(void)
 {
 	for (int i = 0; i < GT_LISTED; ++i) {
@@ -532,6 +567,7 @@ void gt_threads_log(void)
 			(unsigned int)t->in_from, (unsigned int)t->in_args[0],
 			(unsigned int)t->in_args[1],
 			(unsigned int)t->in_args[2]);
+		waits_on_log(t);
 	}
 }
 #endif
