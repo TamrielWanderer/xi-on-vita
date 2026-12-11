@@ -297,6 +297,15 @@ static int dispatch(Guest *g, uint32_t target, uint32_t idx)
 		gt_shim_in(g_thunks[idx].name);
 #ifdef __vita__
 	thunk_calls++, thunk_last = t->name;
+	{
+		GThread *gth = (GThread *)g;
+
+		gth->in_shim = t->name, gth->in_count++;
+		gth->in_from = rd32(g->esp);
+		gth->in_args[0] = rd32(g->esp + 4);
+		gth->in_args[1] = rd32(g->esp + 8);
+		gth->in_args[2] = rd32(g->esp + 12);
+	}
 #endif
 	if (pre && s)
 		pre(idx);

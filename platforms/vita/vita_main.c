@@ -62,7 +62,7 @@ static SceUID g_main_thread;
  */
 static void progress_log(void)
 {
-	static uint32_t calls_was, takes_was, ops_was;
+	static uint32_t calls_was, takes_was, ops_was, stalls;
 	uint32_t held, tid, held_ms, takes, head, tail, op, ops;
 	uint32_t calls = thunk_calls;
 	const char *last = thunk_last;
@@ -76,6 +76,9 @@ static void progress_log(void)
 		(unsigned int)tid, (unsigned int)held_ms,
 		(unsigned int)(ops - ops_was), (unsigned int)tail,
 		(unsigned int)head, (unsigned int)op);
+	/* Nothing drawn for 10 seconds: say where every thread is. */
+	if (ops == ops_was && ops && stalls++ < 6)
+		gt_threads_log();
 	calls_was = calls, takes_was = takes, ops_was = ops;
 }
 

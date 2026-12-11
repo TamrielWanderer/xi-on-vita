@@ -21,6 +21,12 @@ typedef struct GThread {
 	uint32_t stack_lo, stack_hi, teb;
 	uint32_t tid;
 	uint32_t tls[GT_TLS_SLOTS];
+#ifdef __vita__
+	/* The stall log's: the last shim entered, its caller and arguments. */
+	const char *in_shim;
+	uint32_t in_from, in_args[3], in_count;
+	int host_uid;
+#endif
 } GThread;
 
 /* This thread's guest state, created on first use (the caller holds the guest lock). */
@@ -66,6 +72,8 @@ typedef struct GtHold {
  */
 void gt_progress(uint32_t *held, uint32_t *tid, uint32_t *held_ms,
 		 uint32_t *takes);
+/* Logs every guest thread: what the kernel says it waits on, and its shim. */
+void gt_threads_log(void);
 #endif
 void gt_watch(uint32_t tid);
 void gt_note_shim(const char *name, uint64_t ns);

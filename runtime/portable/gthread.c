@@ -9,6 +9,9 @@
 #include "memsites.h"
 #endif
 #include "plat.h"
+#ifdef __vita__
+#include <psp2/kernel/threadmgr.h>
+#endif
 #if defined(__APPLE__) || defined(__linux__)
 #include <dlfcn.h>
 #endif
@@ -494,6 +497,45 @@ void gt_init(void)
 
 /* --- threads ----------------------------------------------------------------------------------- */
 
+#ifdef __vita__
+#define GT_LISTED 48
+static GThread *volatile g_listed[GT_LISTED];
+
+static void list_put(GThread *t, GThread *was)
+{
+	for (int i = 0; i < GT_LISTED; ++i)
+		if (g_listed[i] == was) {
+			g_listed[i] = t;
+			return;
+		}
+}
+
+void gt_threads_log(void)
+{
+	for (int i = 0; i < GT_LISTED; ++i) {
+		GThread *t = g_listed[i];
+		SceKernelThreadInfo th;
+
+		if (!t)
+			continue;
+		memset(&th, 0, sizeof(th));
+		th.size = sizeof(th);
+		sceKernelGetThreadInfo(t->host_uid, &th);
+		fprintf(stderr,
+			"[vita] thread %x (%s): status %x wait %x on %x, ran %u ms; %u shims, last %s from %08x (%08x %08x %08x)\n",
+			(unsigned int)t->host_uid, th.name,
+			(unsigned int)th.status, (unsigned int)th.waitType,
+			(unsigned int)th.waitId,
+			(unsigned int)(th.runClocks / 1000),
+			(unsigned int)t->in_count,
+			t->in_shim ? t->in_shim : "none",
+			(unsigned int)t->in_from, (unsigned int)t->in_args[0],
+			(unsigned int)t->in_args[1],
+			(unsigned int)t->in_args[2]);
+	}
+}
+#endif
+
 GThread *gt_self(void)
 {
 	if (t_self)
@@ -527,6 +569,10 @@ GThread *gt_self(void)
 	t->g.fcw =
 		0x027F; /* the Win32 default: 53-bit precision, round to nearest, all masked */
 	t_self = t;
+#ifdef __vita__
+	t->host_uid = sceKernelGetThreadId();
+	list_put(t, NULL);
+#endif
 	return t;
 }
 
@@ -540,6 +586,9 @@ void gt_exit_self(void)
 		gt_lock();
 	gwin_release(t->stack_lo);
 	gheap_free(t->teb);
+#ifdef __vita__
+	list_put(NULL, t);
+#endif
 	t_self = NULL;
 	free(t);
 	if (took)
