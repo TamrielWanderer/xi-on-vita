@@ -391,12 +391,31 @@ MBEDTLS_CONFIG = [
 ]
 
 
+def check_wraps(build):
+    """Stops when the translation on disk lacks a wrap build.h will name."""
+    funcs = ROOT / GEN_ALL / 'funcs.h'
+    text = funcs.read_text(encoding='utf-8') if funcs.exists() else ''
+    missing = [k for k in build.section('wraps')
+               if f'rt_wrap_{k};' not in text]
+    if missing:
+        raise SystemExit(
+            'the translation on disk is older than this build script '
+            f'({len(missing)} wraps missing, such as {missing[0]}): '
+            'run again without --no-translate')
+
+
 def translation(a, build, bp):
     """Translates (unless --no-translate) and compiles the game's code."""
     if build.BUILD is None:
         raise SystemExit('prepare the game first: python tools/prepare.py '
                          '--game "<FINAL FANTASY XI folder>"')
     print(f'game build {build.BUILD["build"]}', flush=True)
+    # Native replacements for the game's hottest functions (posing, matrix
+    # math, _ftol, lighting, the menus), as the Linux build has them.
+    os.environ.setdefault('XI_TRANSLATE_PORTABLE_WII', '1')
+    os.environ.setdefault('XI_RECOMP_X87CMP', '1')
+    if a.no_translate:
+        check_wraps(build)
     if not a.no_translate:
         os.environ.setdefault('XI_TRANSLATE_FAST', '1')
         build.write_build_h()
@@ -498,6 +517,7 @@ def host_check(a):
         chosen.write_text(json.dumps({'build': label, 'game': ''}))
         print('build.h for game build', label)
     build, bp, thirdparty = desktop_tools()
+    os.environ.setdefault('XI_TRANSLATE_PORTABLE_WII', '1')
     build.write_build_h()
     objs = host_objects(bp, thirdparty, ['runtime/portable/gfx/gfx_null.c'],
                         True)
