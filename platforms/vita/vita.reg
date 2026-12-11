@@ -16,6 +16,9 @@ REGEDIT4
 "0011"=dword:00000000
 "0017"=dword:00000000
 "0000"=dword:00000000
+; Compressed fonts, graphics stabilization off.
+"0036"=dword:00000000
+"0040"=dword:00000000
 ; Windowed: one screen, no mode change.
 "0034"=dword:00000001
 ; The opening movie off: there is no DirectShow to play it.

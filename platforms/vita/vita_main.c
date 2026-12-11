@@ -259,6 +259,11 @@ int main(int argc, char **argv)
 		args[n++] = "--fps-divisor";
 		args[n++] = frame_supported() ? "0" : "2";
 	}
+	/* The game's own, cheaper pick of far models. */
+	if (!has_arg(n, args, "--lod")) {
+		args[n++] = "--lod";
+		args[n++] = "game";
+	}
 	if (!has_arg(n, args, "--game") && is_dir(game)) {
 		args[n++] = "--game";
 		args[n++] = game;
