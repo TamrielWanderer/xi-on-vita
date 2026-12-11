@@ -359,7 +359,13 @@ def compile_stale(sources, objdir, extra):
         objs.append(obj)
         deps = obj[:-2] + '.d'
         if build.gcc_out_of_date(ROOT, os.path.join(ROOT, obj), os.path.join(ROOT, deps)):
-            flags = CFLAGS + extra + (GEN_WARNINGS if s.startswith('generated/') else [])
+            flags = CFLAGS + extra
+            if s.startswith('generated/'):
+                flags += GEN_WARNINGS
+                # Debug info for 160 MB of generated C costs a third of
+                # the compile time and most of the object size.
+                if not os.environ.get('XI_GEN_DEBUG'):
+                    flags = [f for f in flags if f != '-g']
             cc = CC
             if s.endswith('.m'):  # Objective-C: references counted by hand (gfx_metal.m)
                 flags = [f for f in flags if f != '-std=c11'] + ['-fno-objc-arc']

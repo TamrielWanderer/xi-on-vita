@@ -34,6 +34,7 @@ address-to-function table for indirect calls). builds.json is
 recomp/meta/builds.json.
 """
 import argparse
+import bisect
 import collections
 import json
 import os
@@ -77,11 +78,20 @@ class Program:
         self.patches = {}  # group -> {address: bytes} (--patches)
         self.overlay = None  # while translating a patched variant: {address: byte}
         self.relocs = self.text_relocations(pe)
+        self._sorted_relocs = None
         self.inner = self.add_data_entries(pe)
         self.inner |= self.add_branch_entries()
         self.setjmp = {e for e in self.entries if self.read(e, len(SETJMP3)) == SETJMP3}
         self.setjmp_sites = []  # the return address of every call to _setjmp3 translated
         wii_prepass.setup(self, pe)  # XI_TRANSLATE_WII's cuts (wii_cuts.py)
+
+    def relocs_in(self, at, n):
+        """Returns the .text relocation sites in [at, at + n), sorted."""
+        if self._sorted_relocs is None:
+            self._sorted_relocs = sorted(self.relocs)
+        lo = bisect.bisect_left(self._sorted_relocs, at)
+        hi = bisect.bisect_left(self._sorted_relocs, at + n)
+        return self._sorted_relocs[lo:hi]
 
     def add_data_entries(self, pe):
         """Adds entries for code that the image's data points at.
