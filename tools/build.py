@@ -169,6 +169,9 @@ def write_build_h():
         lines.append('#define FFXI_FRAME_NET_CLOCK 0x%08xu' % int(BUILD['frame_net_clock'], 16))
     geometry = BUILD.get('geometry', {})
     lines.append('#define FFXI_GEOMETRY_LAYOUT %d' % geometry.get('layout', 0))
+    # check: the addresses were carried over from another build by their
+    # offsets, so geometry_hooks.c tests them against the image first.
+    lines.append('#define FFXI_GEOMETRY_CHECK %d' % geometry.get('check', 0))
     for k in ('info', 'callback', 'palette', 'counts'):
         lines.append('#define FFXI_GEOMETRY_%s 0x%08xu' % (k.upper(), int(geometry.get(k, '0'), 16)))
     for k, v in BUILD['crt'].items():

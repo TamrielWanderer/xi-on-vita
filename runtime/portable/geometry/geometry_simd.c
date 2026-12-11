@@ -16,8 +16,13 @@
 #endif
 
 #if defined(__vita__)
-/* 32-bit ARM: no kernels written for it. */
-#define GEOMETRY_NONE 1
+/*
+ * 32-bit ARM. Its NEON always flushes denormals to zero and returns the
+ * default NaN, whatever FPSCR says, so results differ from SSE's there and
+ * nowhere else. The NaN path below is scalar and exact.
+ */
+#include <arm_neon.h>
+#define GEOMETRY_NEON 1
 #elif defined(FFXI_WII) || defined(FFXI_FLAT_GUEST) || defined(XI_WII_HOST_TEST)
 /*
  * The kernels read guest floats natively, wrong on the big-endian Wii and
@@ -60,7 +65,13 @@ void geometry_simd_weighted(const void *matrix_a, const void *matrix_b,
 
 int geometry_simd_supported(void)
 {
-#if defined(GEOMETRY_NEON)
+#if defined(__vita__)
+	uint32_t fpscr;
+
+	__asm__ volatile("vmrs %0, fpscr" : "=r"(fpscr));
+	/* Round to nearest, no exception traps. */
+	return !(fpscr & ((3u << 22) | (31u << 8) | (1u << 15)));
+#elif defined(GEOMETRY_NEON)
 	uint64_t fpcr;
 	__asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
 	/* RMode, FZ, DN, exception enables, FZ16, FIZ, AH and NEP must all be clear. The newer
@@ -172,7 +183,15 @@ static void store3(unsigned char *p, Vec v)
 static int nan3(Vec p, Vec n)
 {
 	uint32x4_t bad = vmvnq_u32(vandq_u32(vceqq_f32(p, p), vceqq_f32(n, n)));
+#if defined(__aarch64__)
 	return vmaxvq_u32(vsetq_lane_u32(0, bad, 3)) != 0;
+#else
+	uint32x2_t any;
+
+	bad = vsetq_lane_u32(0, bad, 3);
+	any = vorr_u32(vget_low_u32(bad), vget_high_u32(bad));
+	return (vget_lane_u32(any, 0) | vget_lane_u32(any, 1)) != 0;
+#endif
 }
 #else
 typedef __m128 Vec;

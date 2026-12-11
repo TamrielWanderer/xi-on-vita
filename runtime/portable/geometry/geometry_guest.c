@@ -273,12 +273,35 @@ static int relocated(const GeometryLayout *in, GeometryLayout *out)
  * alias guard. ADMITTED, or the first reason not. */
 static int admission(Guest *g, const GeometryLayout *layout)
 {
+#ifdef __vita__
+	/*
+	 * The game runs its x87 at 24 bits here (Direct3D's setting), where
+	 * its own x87 path rounds as the SSE path does. Any precision passes;
+	 * the masks and rounding mode must still be the default.
+	 */
+	if ((g->fcw & 0x0c3fu) != 0x003fu || !geometry_simd_supported()) {
+		static int said;
+
+		if (!said++)
+			rt_log("[recomp] geometry: x87 control word %04x or the host's FP controls refused\n",
+			       (unsigned)g->fcw);
+		return REJECT_STATE;
+	}
+#else
 	if (g->fcw != 0x023f || !geometry_simd_supported())
 		return REJECT_STATE;
+#endif
 	uintptr_t host = (uintptr_t)g, base = (uintptr_t)rt_guest_base;
+#if UINTPTR_MAX > 0xffffffffu
 	if (host - base <= UINT32_MAX ||
 	    host + sizeof(*g) - 1 - base <= UINT32_MAX)
 		return REJECT_STATE;
+#else
+	/* Every host address is some guest address: none of it committed. */
+	if (gwin_is_committed((uint32_t)(host - base)) ||
+	    gwin_is_committed((uint32_t)(host + sizeof(*g) - 1 - base)))
+		return REJECT_STATE;
+#endif
 	uint32_t info, callback;
 	if (!read32(layout->info, &info) ||
 	    !read32(layout->callback, &callback))

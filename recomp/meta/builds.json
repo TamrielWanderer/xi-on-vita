@@ -1999,6 +1999,11 @@
         "frame_view3": "0x100a66d8"
       },
       "wraps": {
+        "geometry_parent": "0x1002f1d0",
+        "geometry_feature_sse": "0x1000d680",
+        "geometry_feature_sse2": "0x1000d6b0",
+        "geometry_rigid": "0x100309b0",
+        "geometry_weighted": "0x10030a40",
         "config_set": "0x10194e00",
         "parse_input": "0x10080dc0",
         "write_line": "0x100767c0",
@@ -2018,6 +2023,14 @@
         "dxt_encode_bc2": "0x102f4dc4",
         "tex_normal_map": "0x1001e0a0",
         "d3dx_load_surface": "0x102d3e98"
+      },
+      "geometry": {
+        "layout": 1,
+        "check": 1,
+        "info": "0x10457898",
+        "callback": "0x1045c924",
+        "palette": "0x10458700",
+        "counts": "0x1045c7c8"
       },
       "modern": {
         "mgr": "0x106229f0",
