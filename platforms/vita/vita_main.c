@@ -56,6 +56,74 @@ unsigned int sceUserMainThreadStackSize = 2 * MB;
 static SceUID g_main_thread;
 
 /*
+ * FFXI_VITA_SAMPLE=1: where the game's threads spend their time. Every
+ * millisecond a thread notes which translated function or shim is running
+ * (rt_prof_at), and the busiest are logged every 10 seconds. A function's
+ * count includes native code it calls that is not a shim.
+ */
+#define SAMPLE_SLOTS 4096u
+static struct {
+	const char *name;
+	uint32_t n;
+} g_samples[SAMPLE_SLOTS];
+static volatile uint32_t g_sample_total;
+
+static void *sampler(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		const char *at = rt_prof_at;
+		uint32_t h = ((uintptr_t)at >> 2) * 2654435761u;
+
+		sceKernelDelayThread(1000);
+		if (!at)
+			continue;
+		for (uint32_t k = 0; k < SAMPLE_SLOTS; ++k) {
+			uint32_t i = (h + k) & (SAMPLE_SLOTS - 1u);
+
+			if (!g_samples[i].name)
+				g_samples[i].name = at;
+			if (g_samples[i].name == at) {
+				g_samples[i].n++;
+				break;
+			}
+		}
+		g_sample_total++;
+	}
+	return NULL;
+}
+
+static void sample_log(void)
+{
+	uint32_t total = g_sample_total;
+	char line[1200];
+	int o;
+
+	if (!total)
+		return;
+	o = snprintf(line, sizeof(line),
+		     "[vita] samples (%u):", (unsigned int)total);
+	for (int rank = 0; rank < 40; ++rank) {
+		uint32_t best = SAMPLE_SLOTS;
+
+		for (uint32_t i = 0; i < SAMPLE_SLOTS; ++i)
+			if (g_samples[i].n &&
+			    (best == SAMPLE_SLOTS ||
+			     g_samples[i].n > g_samples[best].n))
+				best = i;
+		if (best == SAMPLE_SLOTS || o > (int)sizeof(line) - 80)
+			break;
+		o += snprintf(line + o, sizeof(line) - (size_t)o, " %s %.1f%%",
+			      g_samples[best].name,
+			      100.0 * g_samples[best].n / total);
+		g_samples[best].n = 0;
+	}
+	fprintf(stderr, "%s\n", line);
+	memset(g_samples, 0, sizeof(g_samples));
+	g_sample_total = 0;
+}
+
+/*
  * What moved since the last line: the game's calls into the runtime, takes
  * of the guest lock and the render thread's commands. A stall shows as
  * counts that stand still, with who holds the lock.
@@ -106,6 +174,7 @@ static void *mem_log(void *arg)
 			(unsigned int)th.waitId,
 			(unsigned int)(th.runClocks / 1000));
 		progress_log();
+		sample_log();
 		sceKernelDelayThread(10 * 1000 * 1000);
 	}
 	return NULL;
@@ -119,6 +188,9 @@ static void mem_log_start(void)
 	g_main_thread = sceKernelGetThreadId();
 	if (e && *e == '1')
 		pthread_create(&t, NULL, mem_log, NULL);
+	e = getenv("FFXI_VITA_SAMPLE");
+	if (e && *e == '1')
+		pthread_create(&t, NULL, sampler, NULL);
 }
 
 /*
@@ -326,6 +398,7 @@ int main(int argc, char **argv)
 	setenv("FFXI_FPS", "0", 0);
 	/* The frame's cost by part, in the log, while the port is tuned. */
 	setenv("FFXI_PROFILE", "1", 0);
+	setenv("FFXI_VITA_SAMPLE", "1", 0);
 	args[n] = NULL;
 
 	fprintf(stderr, "[vita] host64 with %d arguments:", n - 1);

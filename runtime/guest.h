@@ -351,11 +351,22 @@ extern RT_HOT_GLOBAL uint32_t rt_rd __asm__(RT_ASM_SYM("rt_reloc_delta"));
 #define RT_RD_DECL
 #endif
 
-#define REGS_DECL                                                                         \
-	RT_GB_DECL RT_RD_DECL uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi;            \
-	unsigned cf, pf, af, zf, sf, of, df;                                              \
-	unsigned rt_sp_n =                                                                \
-		0; /* back edges taken here while another thread waited (RT_SAFEPOINT) */ \
+/*
+ * RT_FN_PROFILE: each translated function names itself as it starts, for a
+ * sampler that cannot read another thread's registers (the Vita's).
+ */
+#ifdef RT_FN_PROFILE
+extern const char *volatile rt_prof_at;
+#define RT_PROF_MARK (rt_prof_at = __func__, 0u)
+#else
+#define RT_PROF_MARK 0
+#endif
+
+#define REGS_DECL                                                                                    \
+	RT_GB_DECL RT_RD_DECL uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi;                       \
+	unsigned cf, pf, af, zf, sf, of, df;                                                         \
+	unsigned rt_sp_n =                                                                           \
+		RT_PROF_MARK; /* back edges taken here while another thread waited (RT_SAFEPOINT) */ \
 	(void)af, (void)rt_sp_n
 #define REGS_LOAD     \
 	eax = g->eax; \

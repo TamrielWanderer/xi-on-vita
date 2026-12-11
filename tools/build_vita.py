@@ -430,6 +430,9 @@ def translation(a, build, bp):
     # GCC at -O2 takes gigabytes for one generated file.
     jobs = int(os.environ.get('XI_VITA_JOBS', '6'))
     warn = ['-w', '-DRT_LOCAL_BASE']
+    # Each function names itself for the sampler (FFXI_VITA_SAMPLE).
+    if os.environ.get('XI_VITA_FNPROF', '1') == '1':
+        warn.append('-DRT_FN_PROFILE')
     objs = compile_many(gen_all, 'all', ['-I' + str(ROOT / GEN_ALL)] + warn,
                         jobs)
     objs += compile_many(gen_ffxi, 'ffxi',
