@@ -440,6 +440,18 @@ static void sh_CreateFileA(Guest *g)
 	IO_LOCK();
 	if (!f) {
 		gt_set_error(win32_error(err));
+#ifdef __vita__
+		{
+			/* The first failed opens, with the system's reason. */
+			static uint32_t logged;
+
+			if (logged < 60 && ++logged)
+				fprintf(stderr,
+					"[vita] open failed (%d, access %x, mode %u): %s\n",
+					(int)err, (unsigned int)access,
+					(unsigned int)disp, ARGS(0));
+		}
+#endif
 		trace_miss("CreateFileA", ARGS(0));
 		RET(INVALID_HANDLE, 7);
 	}

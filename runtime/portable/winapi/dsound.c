@@ -423,6 +423,10 @@ walk:
 	}
 }
 
+#ifdef __vita__
+/* Frames the output asked for, for the stats line. */
+static volatile uint32_t g_out_frames;
+#endif
 static void SDLCALL audio_callback(void *user, SDL_AudioStream *stream,
 				   int additional, int total)
 {
@@ -430,6 +434,9 @@ static void SDLCALL audio_callback(void *user, SDL_AudioStream *stream,
 	(void)total;
 	float chunk[2 * 512];
 	int frames = additional / (int)(2 * sizeof(float));
+#ifdef __vita__
+	g_out_frames += (uint32_t)frames;
+#endif
 	while (frames > 0) {
 		int n = frames < 512 ? frames : 512;
 		SDL_LockMutex(g_mix);
@@ -1764,6 +1771,10 @@ void dsound_report(void)
 	if (!memcmp(&s, &was, sizeof s) && !s.live)
 		return;
 	was = s;
+#ifdef __vita__
+	rt_log("[dsound] the output has asked for %u frames\n",
+	       (unsigned int)g_out_frames);
+#endif
 	rt_log("[dsound] buffers made %u dup %u failed %u live %u peak %u; plays %u peak playing %u; lock failed %u;"
 	       " notifies %u refused %u; QI missed %u (last %08x); last refused tag %u ch %u bits %u rate %u flags %x;"
 	       " SetThreadPriority idle/-2/-1/0/1/2/crit/other %u/%u/%u/%u/%u/%u/%u/%u\n",

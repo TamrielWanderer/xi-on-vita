@@ -457,6 +457,7 @@ int main(int argc, char **argv)
 	 * here to leave on.
 	 */
 	setenv("FFXI_GXM_STATS", "1", 0);
+	setenv("FFXI_AUDIO_STATS", "1", 0);
 	/* Character skinning on NEON (runtime/portable/geometry). */
 	setenv("FFXI_NATIVE_GEOMETRY", "1", 0);
 	setenv("FFXI_VITA_SAMPLE", "1", 0);
