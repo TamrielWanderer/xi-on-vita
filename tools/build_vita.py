@@ -58,7 +58,7 @@ from vita_toolchain import OUT, ROOT
 
 # On the memory card: run.args, the game, the logs.
 APP_DIR = 'data/xi-on-anything'
-TITLE = 'XI on Anything'
+TITLE = 'XI on Vita'
 TITLE_ID = os.environ.get('XI_VITA_TITLE_ID', 'XIOA00001')
 PROBE_ID = 'XIOA00002'
 PLAT_TEST_ID = 'XIOA00003'
