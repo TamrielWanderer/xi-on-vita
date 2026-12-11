@@ -411,6 +411,7 @@ static VkSemaphore
 	*g_swap_done; /* per image: its rendering finished, for the present */
 static int g_vsync, g_swap_stale, g_surface_lost, g_surface_err_logged;
 static VkResult g_swap_err_logged = VK_SUCCESS;
+static VkResult g_caps_err_logged = VK_SUCCESS;
 static uint64_t g_surface_retry_ns;
 static VkPipeline g_present_pipe, g_present_cas_pipe, g_overlay_pipe;
 static VkFormat g_present_pipe_format;
@@ -18456,16 +18457,21 @@ static void surface_drop(void)
 	}
 }
 
-static void surface_backoff(void)
+static void swap_backoff(void)
 {
 	int pw = atomic_load_explicit(&g_win_pw, memory_order_relaxed);
 	int ph = atomic_load_explicit(&g_win_ph, memory_order_relaxed);
 
-	surface_drop();
 	g_swap_win_w = pw;
 	g_swap_win_h = ph;
-	g_surface_lost = 1;
 	g_surface_retry_ns = gfx_now_ns() + 250000000ull;
+}
+
+static void surface_backoff(void)
+{
+	surface_drop();
+	g_surface_lost = 1;
+	swap_backoff();
 }
 
 static int recreate_surface(void)
@@ -18533,9 +18539,9 @@ static int swap_create(void)
 {
 	if (!g_surface && !g_surface_lost)
 		return 0;
-	if (!g_surface && g_surface_retry_ns &&
-	    gfx_now_ns() < g_surface_retry_ns)
+	if (g_surface_retry_ns && gfx_now_ns() < g_surface_retry_ns)
 		return 0;
+	g_surface_retry_ns = 0;
 	int recreated = 0;
 
 	if (!g_surface) {
@@ -18558,12 +18564,21 @@ static int swap_create(void)
 			g_phys, g_surface, &caps);
 	}
 	if (cr != VK_SUCCESS) {
+		if (cr != g_caps_err_logged) {
+			fprintf(stderr,
+				"[recomp] gfx: surface capabilities failed: %d\n",
+				(int)cr);
+			g_caps_err_logged = cr;
+		}
 		if (cr == VK_ERROR_SURFACE_LOST_KHR || recreated)
 			surface_backoff();
+		else
+			swap_backoff();
 		g_can_hold = 0;
 		set_present_holds(0);
 		return 0;
 	}
+	g_caps_err_logged = VK_SUCCESS;
 	int pw = atomic_load_explicit(&g_win_pw, memory_order_relaxed);
 	int ph = atomic_load_explicit(&g_win_ph, memory_order_relaxed);
 	VkExtent2D ext = caps.currentExtent;
@@ -18663,14 +18678,19 @@ static int swap_create(void)
 				g_swap_err_logged = r;
 			}
 			surface_backoff();
-		} else if (g_swap_err_logged != r) {
-			fprintf(stderr, "[recomp] gfx: swapchain failed: %d\n",
-				(int)r);
-			g_swap_err_logged = r;
+		} else {
+			if (g_swap_err_logged != r) {
+				fprintf(stderr,
+					"[recomp] gfx: swapchain failed: %d\n",
+					(int)r);
+				g_swap_err_logged = r;
+			}
+			swap_backoff();
 		}
 		return 0;
 	}
 	g_swap_err_logged = VK_SUCCESS;
+	g_surface_retry_ns = 0;
 	g_swap_format = sf.format;
 	g_swap_extent = ext;
 	g_swap_win_w = pw > 0 ? pw : (int)ext.width;
@@ -19247,7 +19267,7 @@ void gfx_present(GfxTex *bb)
 		    (pw != g_swap_win_w || ph != g_swap_win_h)) {
 			if (g_swap)
 				g_swap_stale = 1;
-			if (g_surface_lost) {
+			if (g_surface_lost || g_surface_retry_ns) {
 				g_swap_win_w = pw;
 				g_swap_win_h = ph;
 				g_surface_retry_ns = 0;
@@ -19507,6 +19527,7 @@ int gfx_init(void *window, int vsync)
 		if (g_vsync != vsync) {
 			g_vsync = vsync;
 			g_swap_stale = 1;
+			g_surface_retry_ns = 0;
 			if (!vsync) {
 				g_can_hold = 0;
 				set_present_holds(0);
