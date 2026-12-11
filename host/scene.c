@@ -4107,7 +4107,14 @@ void scene_setup(void)
 #if defined(HAVE_SCENE) || defined(HAVE_CHARS)
 	{
 		g_scratch = gheap_alloc(0x200, 1);
-		d3d8_set_world_flush(world_flush);
+#if defined(__vita__)
+		/*
+		 * The GXM back end draws no scene batches, so nothing is ever
+		 * flushed. Left unset, the D3D worker may run.
+		 */
+		if (gfx_world_supported())
+#endif
+			d3d8_set_world_flush(world_flush);
 #ifdef HAVE_CHARS
 		rt_wrap_mesh_draw = mesh_draw;
 		if (g_chars_only) /* worker on: sent by chars_send */
