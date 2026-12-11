@@ -110,6 +110,8 @@ def flags():
         '-g',
         '-ffunction-sections',
         '-fno-strict-aliasing',
+        # sqrt and friends inline, as the desktop builds have them.
+        '-fno-math-errno',
         '-D__vita__',
         '-DRT_GUEST_WINDOW',
         '-DFFXI_VITA',
@@ -429,7 +431,9 @@ def translation(a, build, bp):
     gen_ffxi = bp.generated(GEN_FFXI.split('/')[1])
     # GCC at -O2 takes gigabytes for one generated file.
     jobs = int(os.environ.get('XI_VITA_JOBS', '6'))
-    warn = ['-w', '-DRT_LOCAL_BASE']
+    # RT_FAST_INDIRECT: the game's virtual calls look up their target
+    # inline (guest.h), as on the desktop.
+    warn = ['-w', '-DRT_LOCAL_BASE', '-DRT_FAST_INDIRECT']
     # Each function names itself for the sampler (FFXI_VITA_SAMPLE).
     if os.environ.get('XI_VITA_FNPROF', '1') == '1':
         warn.append('-DRT_FN_PROFILE')
