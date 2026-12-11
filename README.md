@@ -50,11 +50,36 @@ Find your device, then follow its guide. Each guide goes from nothing to the tit
 | **PS4** | Experimental | Jailbroken console, fake PKG (branch `port/ps4`) | [PS4](docs/platforms/ps4.md) |
 | **Nintendo Switch** | Experimental | Homebrew `.nro` for a console running Atmosphère | [Switch](docs/platforms/switch.md) |
 | **Nintendo Wii** | Experimental | Homebrew Channel app, built on your PC | [Wii](docs/platforms/wii.md) |
+| **PS Vita** | In testing, not playable yet | HENkaku console, VPK built on your PC | [Status](#ps-vita-port-status), [developer notes](docs/platforms/vita-dev.md) |
 
 Every device needs two things: your own copy of the game (a `FINAL FANTASY XI` folder from a
 [supported version](docs/new-client-version.md#supported-builds), with `FFXiMain.dll` and `ROM` in
 it), and a [LandSandBoat](https://github.com/LandSandBoat/server) server to play on. What all
 platforms share is in [docs/platforms](docs/platforms/README.md).
+
+## PS Vita port status
+
+This fork adds a PS Vita port. It is in testing and is not ready to play.
+Status as of 2026-12-11, on a PCH-1006 with firmware 3.60 HENkaku and a
+LandSandBoat server on the local network:
+
+| Area | Status |
+| --- | --- |
+| Build | The VPK builds on a PC with VitaSDK. You supply your own game files. Nothing from Square Enix is in this repo or in CI. |
+| Start and sign-in | Works: title screen, sign-in, character select. |
+| In the world | Works: running around, changing zones and fighting. |
+| Graphics | The GXM renderer draws the world, characters and menus. Characters are skinned on NEON. A few effects are still missing (depth bias, region clip). |
+| Speed | About 11 to 15 fps in the open world, up to 40 in menus and quiet spots, about 6 in heavy scenes. The goal is 30. |
+| Sound | Title music plays. Sound in the world is not confirmed yet. |
+| Stability | The game hung now and then. A fix for lost thread wake-ups is in and has held for three runs. It needs more runs to confirm. |
+| Second core for drawing | Can be switched on with `FFXI_D3D_WORKER=1` in `run.args`. Not tested yet. |
+
+> [!NOTE]
+> Testing is held back by storage problems on the test console. The memory
+> card's file table was damaged more than once, which removed or broke game
+> folders and forced a format and a fresh copy of the game data. The port now
+> refuses to change anything in the game's `ROM` and `sound` folders and logs
+> every file it changes, to rule itself out as the cause.
 
 ## Graphics options
 
