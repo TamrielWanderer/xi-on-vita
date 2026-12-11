@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __vita__
+#include <strings.h>
+#endif
 
 #include "../gthread.h"
 #include "../gwin.h"
@@ -373,6 +376,51 @@ static void trace_miss(const char *api, const char *path)
 		fprintf(stderr, "[trace] %s failed: %s\n", api, path);
 }
 
+#ifdef __vita__
+/*
+ * The game's data is never changed on the Vita. A path with a ROM or sound
+ * folder in it cannot be written, deleted or moved, and every other change
+ * the game makes to a file is logged.
+ */
+static int data_folder(const char *path)
+{
+	for (const char *p = path; *p; ++p) {
+		const char *q;
+		size_t len;
+
+		if (p != path && p[-1] != '\\' && p[-1] != '/')
+			continue;
+		if (!strncasecmp(p, "rom", 3))
+			len = 3;
+		else if (!strncasecmp(p, "sound", 5))
+			len = 5;
+		else
+			continue;
+		for (q = p + len; *q >= '0' && *q <= '9'; ++q)
+			;
+		if (*q == '\\' || *q == '/')
+			return 1;
+	}
+	return 0;
+}
+
+static int change_refused(const char *what, uint32_t guest_str)
+{
+	static uint32_t logged;
+	const char *path = guest_str ? (const char *)GUEST_PTR(guest_str) : "";
+	int refused = data_folder(path);
+
+	if (refused || logged < 400) {
+		logged++;
+		fprintf(stderr, "[vita] file change%s: %s %s\n",
+			refused ? " refused" : "", what, path);
+	}
+	if (refused)
+		gt_set_error(5); /* ERROR_ACCESS_DENIED */
+	return refused;
+}
+#endif
+
 static void sh_CreateFileA(Guest *g)
 {
 	char host[1400];
@@ -383,6 +431,11 @@ static void sh_CreateFileA(Guest *g)
 		trace_miss("CreateFileA", ARG(0) ? ARGS(0) : "");
 		RET(INVALID_HANDLE, 7);
 	}
+#ifdef __vita__
+	if (((access & GENERIC_WRITE) || disp != 3) &&
+	    change_refused("write", ARG(0)))
+		RET(INVALID_HANDLE, 7);
+#endif
 	int flags = ((access & GENERIC_READ) || !(access & GENERIC_WRITE) ?
 			     PLAT_READ :
 			     0) |
@@ -586,6 +639,10 @@ static void sh_DuplicateHandle(Guest *g)
 
 static void sh_DeleteFileA(Guest *g)
 {
+#ifdef __vita__
+	if (change_refused("delete", ARG(0)))
+		RET(0, 1);
+#endif
 	char host[1400];
 	if (!host_of(ARG(0), host, sizeof host))
 		RET(0, 1);
@@ -610,11 +667,18 @@ static void sh_CreateDirectoryA(Guest *g)
 				     win32_error(plat_error()));
 		RET(0, 2);
 	}
+#ifdef __vita__
+	fprintf(stderr, "[vita] file change: new folder %s\n", ARGS(0));
+#endif
 	RET(1, 2);
 }
 
 static void sh_RemoveDirectoryA(Guest *g)
 {
+#ifdef __vita__
+	if (change_refused("remove folder", ARG(0)))
+		RET(0, 1);
+#endif
 	char host[1400];
 	if (!host_of(ARG(0), host, sizeof host))
 		RET(0, 1);
@@ -627,6 +691,10 @@ static void sh_RemoveDirectoryA(Guest *g)
 
 static void sh_MoveFileA(Guest *g)
 {
+#ifdef __vita__
+	if (change_refused("move", ARG(0)) || change_refused("move", ARG(1)))
+		RET(0, 2);
+#endif
 	char a[1400], b[1400];
 	if (!host_of(ARG(0), a, sizeof a) || !host_of(ARG(1), b, sizeof b))
 		RET(0, 2);
@@ -1163,6 +1231,10 @@ static void sh_CopyFileA(Guest *g)
 
 	if (!from_map || !to_map)
 		RET(0, 3);
+#ifdef __vita__
+	if (change_refused("copy to", ARG(1)))
+		RET(0, 3);
+#endif
 	gt_unlock();
 	if (from_map == 1)
 		vfs_match_case(from);
