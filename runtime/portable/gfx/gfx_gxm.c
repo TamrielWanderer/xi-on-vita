@@ -89,6 +89,13 @@ struct gfx_trace gfx_trace;
 struct prof {
 	uint64_t frames, draws, bytes, front_ns, present_ns, since_ns;
 	uint64_t draw_ns, scenes, programs;
+	uint64_t finishes, finish_ns, scene_ns;
+	/* Scenes by target size, and the draws in them. */
+	struct {
+		uint16_t w, h;
+		uint32_t scenes, draws;
+	} by[6];
+	int cur;
 };
 static struct prof g_prof;
 static uint32_t g_failures;
@@ -134,8 +141,47 @@ static void prof_frame(uint64_t present_start)
 	    (double)g_prof.present_ns * ms, (double)g_prof.draws / f,
 	    (double)g_prof.scenes / f, (double)g_prof.bytes / f / 1024.0,
 	    (unsigned int)g_prof.programs);
+	{
+		char line[256];
+		int o = 0;
+
+		for (int i = 0; i < 6 && g_prof.by[i].scenes; ++i)
+			o += snprintf(line + o, sizeof(line) - (size_t)o,
+				      " %ux%u %.1f scenes %.0f draws;",
+				      g_prof.by[i].w, g_prof.by[i].h,
+				      (double)g_prof.by[i].scenes / f,
+				      (double)g_prof.by[i].draws / f);
+		LOG("  per frame:%s scene begin and end %.2f ms, %.1f waits for the GPU %.2f ms\n",
+		    o ? line : " no scenes;", (double)g_prof.scene_ns * ms,
+		    (double)g_prof.finishes / f, (double)g_prof.finish_ns * ms);
+	}
 	memset(&g_prof, 0, sizeof(g_prof));
 	g_prof.since_ns = now;
+}
+
+static void prof_scene(uint32_t w, uint32_t h)
+{
+	int i;
+
+	for (i = 0; i < 5; ++i)
+		if (!g_prof.by[i].scenes ||
+		    (g_prof.by[i].w == w && g_prof.by[i].h == h))
+			break;
+	g_prof.by[i].w = (uint16_t)w, g_prof.by[i].h = (uint16_t)h;
+	g_prof.by[i].scenes++;
+	g_prof.cur = i;
+}
+
+static SceGxmContext *g_ctx;
+
+/* Waits for the GPU to finish everything sent so far. */
+static void gpu_finish(void)
+{
+	uint64_t t0 = gfx_now_ns();
+
+	sceGxmFinish(g_ctx);
+	g_prof.finishes++;
+	g_prof.finish_ns += gfx_now_ns() - t0;
 }
 
 /* --- GPU memory --- */
@@ -1477,7 +1523,7 @@ void gfx_tex_read(GfxTex *t, uint32_t face, uint32_t level, void *dst,
 		return;
 	if (busy(t)) {
 		scene_end();
-		sceGxmFinish(g_ctx);
+		gpu_finish();
 	}
 	gfx_tex_read_async(t, face, level, dst, pitch);
 }
@@ -1498,7 +1544,7 @@ void gfx_copy(GfxTex *src, uint32_t sface, uint32_t slevel, uint32_t sx,
 	/* The GPU must be done with both before the CPU copies. */
 	if (busy(src) || busy(dst)) {
 		scene_end();
-		sceGxmFinish(g_ctx);
+		gpu_finish();
 	}
 	level_elems(src, slevel, &lw, &lh, &lpw, &lph);
 	level_elems(dst, dlevel, &dw, &dh, &dpw, &dph);
@@ -1534,9 +1580,13 @@ static struct bound g_b;
 
 static void scene_end(void)
 {
+	uint64_t t0;
+
 	if (!g_scene)
 		return;
+	t0 = gfx_now_ns();
 	sceGxmEndScene(g_ctx, NULL, NULL);
+	g_prof.scene_ns += gfx_now_ns() - t0;
 	g_scene = 0;
 	g_scene_ds = NULL;
 }
@@ -1545,6 +1595,7 @@ static int scene_begin(void)
 {
 	SceGxmDepthStencilSurface *ds = &g_no_ds;
 	GfxTex *c = g_color, *z = g_depth;
+	uint64_t t0;
 	int err;
 
 	if (g_scene)
@@ -1568,7 +1619,9 @@ static int scene_begin(void)
 		z->bg_pending = 0;
 		z->drawn_frame = g_frame + 1;
 	}
+	t0 = gfx_now_ns();
 	err = sceGxmBeginScene(g_ctx, 0, c->rt, NULL, NULL, NULL, &c->surf, ds);
+	g_prof.scene_ns += gfx_now_ns() - t0;
 	if (err < 0) {
 		static int logged;
 
@@ -1584,6 +1637,7 @@ static int scene_begin(void)
 	g_scene_ds = z;
 	g_b.valid = 0;
 	g_prof.scenes++;
+	prof_scene(c->w, c->h);
 	return 1;
 }
 
@@ -2007,6 +2061,7 @@ void gfx_draw(const GfxDraw *d)
 	t0 = gfx_profiling ? gfx_now_ns() : 0;
 	draw_encode(d);
 	g_prof.draws++;
+	g_prof.by[g_prof.cur].draws++;
 	if (gfx_profiling)
 		g_prof.draw_ns += gfx_now_ns() - t0;
 }
