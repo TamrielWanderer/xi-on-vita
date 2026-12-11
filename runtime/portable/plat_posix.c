@@ -94,6 +94,12 @@ typedef struct HttpFile HttpFile;
 typedef struct HttpDir HttpDir;
 #endif
 
+/* Compressed game files (zfile.h), where no other reader sits below. */
+#if !defined(FFXI_WII) && !defined(__SWITCH__) && !defined(__EMSCRIPTEN__)
+#define PLAT_ZFILE 1
+#include "zfile.h"
+#endif
+
 #if defined(__EMSCRIPTEN__)
 void *plat_reserve(size_t size)
 {
@@ -1440,6 +1446,22 @@ unsigned char *plat_read_file(const char *path, size_t *size)
 	if (HTTP(path))
 		return httpfs_read_all(path, size);
 #endif
+#ifdef PLAT_ZFILE
+	/* Through plat_file_open, which reads a compressed file's original. */
+	struct PlatFile *z = plat_file_open(path, PLAT_READ);
+	int64_t zn = z ? plat_file_size(z) : -1;
+	unsigned char *zbuf = zn >= 0 ? malloc(zn > 0 ? (size_t)zn : 1) : NULL;
+
+	if (zbuf && plat_file_read(z, zbuf, (uint32_t)zn) != zn) {
+		free(zbuf);
+		zbuf = NULL;
+	}
+	if (z)
+		plat_file_close(z);
+	if (zbuf)
+		*size = (size_t)zn;
+	return zbuf;
+#else
 #ifdef FFXI_WII
 	/* Counted from the open to the close. */
 	EXIT_POINT();
@@ -1467,6 +1489,7 @@ unsigned char *plat_read_file(const char *path, size_t *size)
 	if (buf)
 		*size = (size_t)n;
 	return buf;
+#endif
 }
 
 void plat_debug(const char *text)
@@ -1526,6 +1549,9 @@ static void set_error(const char *path)
 
 struct PlatFile {
 	int fd;
+#ifdef PLAT_ZFILE
+	struct zfile *z; /* a compressed file, read as its original */
+#endif
 	HttpFile *h; /* the browser's served files */
 	uint32_t path_hash; /* (the Switch's read profile) */
 	uint64_t path64; /* PLAT_CACHED on the Switch: read through the block cache (bc_read), by this */
@@ -2389,6 +2415,10 @@ PlatFile *plat_file_open(const char *path, int flags)
 #if defined(FFXI_WII) || defined(FFXI_FLAT_GUEST)
 	file_trace(path);
 #endif
+#ifdef PLAT_ZFILE
+	if (rw == O_RDONLY && !(flags & (PLAT_CREATE | PLAT_TRUNCATE)))
+		f->z = zf_open(fd);
+#endif
 	t_error = PLAT_OK;
 	return f;
 }
@@ -2410,6 +2440,15 @@ int64_t plat_file_read(PlatFile *f, void *buf, uint32_t n)
 	}
 #endif
 	ssize_t r;
+#ifdef PLAT_ZFILE
+	if (f->z) {
+		int64_t got = zf_read(f->z, buf, n);
+
+		if (got < 0)
+			t_error = PLAT_FAILED;
+		return got;
+	}
+#endif
 #if defined(__SWITCH__)
 	int64_t off = g_read_prof > 0 ? (int64_t)lseek(f->fd, 0, SEEK_CUR) : 0;
 	uint64_t t0 = g_read_prof > 0 ? rt_monotonic_ns() : 0;
@@ -2488,6 +2527,15 @@ int64_t plat_file_seek(PlatFile *f, int64_t offset, int whence)
 		return at < 0 ? -1 : at;
 	}
 #endif
+#ifdef PLAT_ZFILE
+	if (f->z) {
+		int64_t at = zf_seek(f->z, offset, whence);
+
+		if (at < 0)
+			t_error = PLAT_FAILED;
+		return at;
+	}
+#endif
 	off_t r = lseek(f->fd, (off_t)offset,
 			whence == 1 ? SEEK_CUR :
 			whence == 2 ? SEEK_END :
@@ -2502,6 +2550,10 @@ int64_t plat_file_size(PlatFile *f)
 #if defined(__EMSCRIPTEN__)
 	if (f->h)
 		return httpfs_size(f->h);
+#endif
+#ifdef PLAT_ZFILE
+	if (f->z)
+		return f->z->size;
 #endif
 	struct stat st;
 	return fstat(f->fd, &st) == 0 ? (int64_t)st.st_size : -1;
@@ -2554,6 +2606,10 @@ void plat_file_close(PlatFile *f)
 	else
 #endif
 		close(f->fd);
+#endif
+#ifdef PLAT_ZFILE
+	if (f->z)
+		zf_close(f->z);
 #endif
 #if defined(__SWITCH__)
 	if (t0)

@@ -53,6 +53,29 @@ The translation alone, once the game is prepared (`tools/prepare.py`):
 python3 tools/build_vita.py gen               # compiles it, prints its size
 ```
 
+## A smaller copy of the game
+
+The game is about 15 GB. `setup --compress` writes the DATs and sound
+compressed, about 8.5 GB, with nothing left out:
+
+```bash
+python3 tools/build_vita.py setup --dir <ux0 root> --game "<game folder>" --compress --verify
+```
+
+- `tools/vita_pack.py` cuts each file under `ROM*` and `sound*` into
+  64 KB blocks and deflates each, with a checksum. A file that does not
+  shrink is copied as it is.
+- `runtime/portable/zfile.h` reads them back inside `plat_posix.c`, so
+  the game sees the original file. A damaged block fails the read.
+- Running `setup --compress` over an earlier plain copy rewrites only
+  the files that shrink.
+- `--verify` reads the copy back, compares it with the game's files and
+  deletes the ones that differ. Run `setup` again to write them.
+- Linux, macOS, Android and iOS builds read a compressed copy too. The
+  Windows, Switch, Wii and web builds do not.
+
+Not run on a console yet.
+
 ## Build settings
 
 | Setting | What |

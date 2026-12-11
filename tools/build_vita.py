@@ -24,10 +24,12 @@
   python tools/build_vita.py host-check [--build <label>]
         compile the host with graphics off and no game code, for CI
   python tools/build_vita.py setup --dir <ux0 root> [--game "<FINAL FANTASY XI folder>"]
-        [--server <name or IP>] [--arg ...]
+        [--compress] [--verify] [--server <name or IP>] [--arg ...]
         copy the game to <ux0 root>/data/xi-on-anything/SquareEnix (only
         files that changed), the settings files, and write run.args. <ux0 root> is the memory card mounted
-        over USB (VitaShell, SELECT) or a folder to send later.
+        over USB (VitaShell, SELECT) or a folder to send later. --compress
+        writes the DATs and sound compressed (vita_pack.py): about 8.5 GB
+        in place of 15. --verify reads the copy back and compares it.
   python tools/build_vita.py deploy --ip <console IP> [file.vpk]
         send a .vpk to ux0:/ over VitaShell's FTP server (SELECT, port 1337).
         Install it from VitaShell.
@@ -53,6 +55,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import vita_pack
 import vita_toolchain as tc
 from vita_toolchain import OUT, ROOT
 
@@ -611,8 +614,19 @@ def setup(a):
         for folder in [game] + ([viewer] if viewer.is_dir() else []):
             dest = app / 'SquareEnix' / folder.name
             print('copying', folder, 'to', dest, flush=True)
-            n, size = build_switch.copy_tree(folder, dest)
-            print(f'  {n} files copied ({size / 1e9:.2f} GB)')
+            if a.compress and folder == game:
+                n, size, written = vita_pack.copy_tree(folder, dest)
+                print(f'  {n} files copied ({size / 1e9:.2f} GB as '
+                      f'{written / 1e9:.2f} GB)')
+            else:
+                n, size = build_switch.copy_tree(folder, dest)
+                print(f'  {n} files copied ({size / 1e9:.2f} GB)')
+            bad = vita_pack.verify(folder, dest) if a.verify else []
+            for rel in bad:
+                (dest / rel).unlink(missing_ok=True)
+            if bad:
+                raise SystemExit(f'{dest}: {len(bad)} damaged files '
+                                 'deleted. Run setup again to write them.')
     shutil.copyfile(ROOT / 'assets' / 'ffxi.reg', app / 'ffxi.reg')
     shutil.copyfile(ROOT / 'platforms/vita/vita.reg', app / 'vita.reg')
     new = run_args(a)
@@ -672,6 +686,8 @@ def main():
     s = sub.add_parser('setup')
     s.add_argument('--dir', required=True)
     s.add_argument('--game')
+    s.add_argument('--compress', action='store_true')
+    s.add_argument('--verify', action='store_true')
     s.add_argument('--server')
     s.add_argument('--arg', action='append')
     s.set_defaults(fn=setup)

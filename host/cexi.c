@@ -362,17 +362,10 @@ static uint8_t *read_game_file(const char *game, const char *rel, long *size)
 	if (!vfs_overlay_path(guest, path, sizeof path) &&
 	    !vfs_host_path(guest, path, sizeof path))
 		return NULL;
-	FILE *f = fopen(path, "rb");
-	if (!f)
-		return NULL;
-	fseek(f, 0, SEEK_END);
-	long n = ftell(f);
-	fseek(f, 0, SEEK_SET);
-	uint8_t *d = n > 0 ? (uint8_t *)malloc((size_t)n) : NULL;
-	if (d && fread(d, 1, (size_t)n, f) != (size_t)n)
-		free(d), d = NULL;
-	fclose(f);
-	*size = n;
+	size_t n = 0;
+	uint8_t *d = plat_read_file(path, &n);
+
+	*size = (long)n;
 	return d;
 }
 
