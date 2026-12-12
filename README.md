@@ -87,11 +87,15 @@ game can use the fourth core.
 >
 > Copy the game to the card with `robocopy`. This is a must. Earlier copies
 > made other ways left the card damaged. `robocopy` copies one file at a
-> time, keeps a log and can pick up where it stopped:
+> time, keeps a log, never deletes anything on the card and can be run
+> again if it stops. Change the drive letters to match your PC:
 >
 > ```
-> robocopy "<game folder>" "<folder on the card>" /E /Z /R:3 /W:5 /LOG:copy.log
+> robocopy "D:\VitaPort\data\xi-on-anything" "E:\data\xi-on-anything" /E /FFT /R:3 /W:5 /NP /NDL /NFL /TEE /LOG:"D:\VitaPort\robocopy.log"
 > ```
+>
+> The source is the folder that `build_vita.py setup` writes. Use Safely
+> Remove in Windows before you leave VitaShell's USB mode.
 >
 > We are also testing compressed game files, to put less data on the card.
 
