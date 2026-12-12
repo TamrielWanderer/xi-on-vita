@@ -25,7 +25,7 @@ mkdir -p "$OUT"
 BUNDLE="$XI_ROOT/build/ios-$SDK/bundle"
 if [ ! -f "$BUNDLE/toolchain.json" ]; then
   echo "> python3 tools/build_ios.py toolchain --sdk $SDK (in $XI_ROOT)"
-  (cd "$XI_ROOT" && "${PYTHON:-python3.14}" tools/build_ios.py toolchain --sdk "$SDK")
+  (cd "$XI_ROOT" && "${PYTHON:-python3.14}" tools/build_ios.py toolchain --sdk "$SDK" ${XI_IOS_ARGS:-})
 fi
 
 cd "$HERE/src-tauri"

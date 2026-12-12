@@ -51,6 +51,9 @@ ENTITLEMENTS = {
 }
 
 
+NO_GAME = '--no-game' in sys.argv
+
+
 def run(cmd, **kw):
     print('> ' + ' '.join(map(str, cmd))[:200], flush=True)
     subprocess.run(list(map(str, cmd)), cwd=ROOT, check=True, **kw)
@@ -181,11 +184,17 @@ def host(t, embed=False, split=False):
     build/ios-<sdk>/embed/libxi.a, plus embed/link.json listing what else
     the app links (the libraries' archives and the frameworks).
     """
-    if build.BUILD is None:
-        raise SystemExit('run: python3 tools/build_posix.py prepare --game <folder>')
-    build_posix.translate()
-    run([sys.executable, 'recomp/recomp.py', '--meta', build.FFXI_META, '--image', build_posix.GEN_FFXI_IMAGE,
-         '--retail', build.FFXI_RETAIL, '--module', 'ffxi', '--out', 'generated/ffxi', '--all'])
+    if NO_GAME:  # CI has no game files: the newest build's metadata and a stub translation
+        import android_translation
+        build.BUILD = android_translation.stub_build()
+        android_translation.stub_generate(('all', 'ffxi'))
+        build.write_build_h()
+    else:
+        if build.BUILD is None:
+            raise SystemExit('run: python3 tools/build_posix.py prepare --game <folder>')
+        build_posix.translate()
+        run([sys.executable, 'recomp/recomp.py', '--meta', build.FFXI_META, '--image', build_posix.GEN_FFXI_IMAGE,
+             '--retail', build.FFXI_RETAIL, '--module', 'ffxi', '--out', 'generated/ffxi', '--all'])
     run([sys.executable, 'tools/embed_lua.py'])
     archives, inc, frameworks = [], [], []
     for name in LIBS:
@@ -502,11 +511,12 @@ def game_kit(t, objs, game, device, device_objs, base, ours, archives, link_flag
     # the check, and the Mac-built game library
     dylib = os.path.join(t.out, 'XIGame.dylib')
     every = game['all'] + game['ffxi'] + device_objs
-    run(t.cc + ['-dynamiclib', '-install_name', '@rpath/XIGame.dylib', '-o', dylib] + every
-        + ['-Wl,-force_load,' + xi] + [os.path.join(kit, 'lib', n) for n in names] + link_flags)
+    if not NO_GAME:  # the stub has none of the functions the host sources call
+        run(t.cc + ['-dynamiclib', '-install_name', '@rpath/XIGame.dylib', '-o', dylib] + every
+            + ['-Wl,-force_load,' + xi] + [os.path.join(kit, 'lib', n) for n in names] + link_flags)
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(kit) for f in fs)
     print('kit %s (%s, %.0f MB): %d host sources for the phone; %s' % (kit, open(os.path.join(kit, 'kit.id')).read().strip(),
-                                                                       size / 1e6, len(host), dylib))
+                                                                       size / 1e6, len(host), '' if NO_GAME else dylib))
     return dylib, False
 
 
@@ -770,6 +780,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('target', choices=['app', 'run', 'install', 'lib', 'kit', 'toolchain'])
     ap.add_argument('--sdk', choices=['iphonesimulator', 'iphoneos'], default='iphonesimulator')
+    ap.add_argument('--no-game', action='store_true',
+                    help='kit, toolchain: no game files here (CI): a stub translation, no XIGame.dylib')
     ap.add_argument('--sign-identity')
     ap.add_argument('--profile')
     ap.add_argument('--device', help='simulator name for run, iPhone name for install')
