@@ -2658,6 +2658,10 @@ int plat_stat(const char *path, PlatStat *st)
 	st->readonly = access(path, W_OK) != 0;
 #endif
 	st->size = (uint64_t)s.st_size;
+#ifdef PLAT_ZFILE
+	if (!st->is_dir)
+		st->size = zf_path_size(path, st->size);
+#endif
 #if defined(__APPLE__)
 	st->ctime_ms = ts_ms(s.st_birthtimespec);
 	st->atime_ms = ts_ms(s.st_atimespec);

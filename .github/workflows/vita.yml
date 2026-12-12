@@ -8,6 +8,8 @@ on:
   pull_request:
     paths:
       - 'platforms/vita/**'
+      - 'runtime/portable/**'
+      - 'host/**'
       - 'tools/build_vita.py'
       - 'tools/vita_toolchain.py'
       - '.github/workflows/vita.yml'
