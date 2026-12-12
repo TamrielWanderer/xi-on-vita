@@ -31,11 +31,15 @@
 
 #define PAGE 0x1000u
 #define MB (1024u * 1024u)
-#define UNIT MB
-#define UNIT_PAGES (UNIT / PAGE)
+#define KB 1024u
+#define UNIT (g_unit)
+#define UNIT_PAGES (g_unit / PAGE)
+#define UNIT_MIN (64u * KB)
+#define UNIT_DEFAULT (256u * KB)
 #define HEADROOM (8u * MB) /* main memory commit leaves free */
-#define MAX_UNITS (0x20000000u / UNIT + 1u) /* 512 MB and gwin's guard */
-#define MAX_PAGES (MAX_UNITS * UNIT_PAGES)
+#define MAX_WINDOW (0x20000000u + MB) /* 512 MB and gwin's guard */
+#define MAX_UNITS (MAX_WINDOW / UNIT_MIN)
+#define MAX_PAGES (MAX_WINDOW / PAGE)
 #define HAS_VBASE 0x1u /* SceKernelAllocMemBlockKernelOpt.attr */
 
 /*
@@ -43,6 +47,14 @@
  * 0x81000000 up and the console has 365 MB to place, so these stay free.
  */
 static const uintptr_t g_bases[] = { 0xA0000000u, 0x98000000u };
+
+/*
+ * The window is backed one unit at a time, and a unit goes back to the
+ * system when its last page is decommitted. A unit with one page in use
+ * holds all of its memory, so a small unit wastes less.
+ * FFXI_VITA_UNIT_KB sets it: a power of two from 64 to 1024.
+ */
+static uint32_t g_unit = UNIT_DEFAULT;
 
 static unsigned char *g_base;
 static uint32_t g_pages;
@@ -81,13 +93,30 @@ static int base_works(uintptr_t base, uint32_t units)
 	return lo >= 0 && hi >= 0;
 }
 
+static void unit_from_env(void)
+{
+	const char *e = getenv("FFXI_VITA_UNIT_KB");
+	uint32_t kb = e ? (uint32_t)strtoul(e, NULL, 10) : 0;
+
+	if (kb >= UNIT_MIN / KB && kb <= MB / KB && !(kb & (kb - 1)))
+		g_unit = kb * KB;
+}
+
+unsigned int vita_unit_kb(void)
+{
+	return g_unit / KB;
+}
+
 void *vita_reserve(size_t size)
 {
-	size_t whole = (size + UNIT - 1) & ~(size_t)(UNIT - 1);
-	uint32_t units = (uint32_t)(whole / UNIT);
+	size_t whole;
+	uint32_t units;
 
-	if (g_base || !units || units > MAX_UNITS)
+	if (g_base || !size || size > MAX_WINDOW)
 		return NULL;
+	unit_from_env();
+	whole = (size + UNIT - 1) & ~(size_t)(UNIT - 1);
+	units = (uint32_t)(whole / UNIT);
 	for (size_t i = 0; i < sizeof(g_bases) / sizeof(g_bases[0]); ++i) {
 		if (!base_works(g_bases[i], units))
 			continue;
@@ -127,8 +156,8 @@ void vita_window_use(unsigned int *units_mb, unsigned int *pages_mb)
 		pages += g_unit_pages[u];
 	}
 	pthread_mutex_unlock(&g_mem_lock);
-	*units_mb = units;
-	*pages_mb = pages / UNIT_PAGES;
+	*units_mb = (unsigned int)((uint64_t)units * UNIT / MB);
+	*pages_mb = pages / (MB / PAGE);
 }
 
 unsigned int vita_free_mb(void)

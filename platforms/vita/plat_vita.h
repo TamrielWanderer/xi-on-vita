@@ -19,9 +19,11 @@ void vita_release(void);
 void vita_commit_headroom(int use);
 /*
  * The guest window's real memory in MB, and how much of it holds committed
- * pages. The difference is lost to pages scattered over 1 MB units.
+ * pages. The difference is lost to pages scattered over the units.
  */
 void vita_window_use(unsigned int *units_mb, unsigned int *pages_mb);
+/* The size of one unit of the guest window, in KB. */
+unsigned int vita_unit_kb(void);
 /* Main memory free, in MB. */
 unsigned int vita_free_mb(void);
 

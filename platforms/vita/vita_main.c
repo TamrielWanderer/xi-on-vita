@@ -240,8 +240,8 @@ static void *mem_log(void *arg)
 
 			vita_window_use(&units, &pages);
 			fprintf(stderr,
-				"[vita] guest window: %u MB of main memory holds %u MB of pages\n",
-				units, pages);
+				"[vita] guest window: %u MB of main memory holds %u MB of pages, in %u KB units\n",
+				units, pages, vita_unit_kb());
 		}
 		progress_log();
 		sample_log();
