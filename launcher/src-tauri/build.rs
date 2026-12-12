@@ -30,5 +30,12 @@ fn link_provider(dir: &PathBuf) {
     for l in spec["link"].as_array().into_iter().flatten().filter_map(|l| l.as_str()) {
         println!("cargo:rustc-link-lib={l}");
     }
+    // The provider is a Rust static library, so it carries its own copy of std, the same build as
+    // the launcher's. The GNU and MSVC linkers refuse the second copy; this tells them to keep one.
+    if target.contains("linux-gnu") {
+        println!("cargo:rustc-link-arg=-Wl,--allow-multiple-definition");
+    } else if target.contains("windows-msvc") {
+        println!("cargo:rustc-link-arg=/FORCE:MULTIPLE");
+    }
     println!("cargo:rustc-cfg=provider");
 }

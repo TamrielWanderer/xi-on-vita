@@ -25,7 +25,7 @@ mkdir -p "$OUT"
 BUNDLE="$XI_ROOT/build/ios-$SDK/bundle"
 if [ ! -f "$BUNDLE/toolchain.json" ]; then
   echo "> python3 tools/build_ios.py toolchain --sdk $SDK (in $XI_ROOT)"
-  (cd "$XI_ROOT" && "${PYTHON:-python3.14}" tools/build_ios.py toolchain --sdk "$SDK")
+  (cd "$XI_ROOT" && "${PYTHON:-python3.14}" tools/build_ios.py toolchain --sdk "$SDK" ${XI_IOS_ARGS:-})
 fi
 
 cd "$HERE/src-tauri"
@@ -33,7 +33,7 @@ CARGO_PROFILE=$([ "$CONF" = release ] && echo ios-release || echo dev)
 CARGO_OUT=$([ "$CONF" = release ] && echo ios-release || echo debug)
 # the library alone (the crate's other kinds would link the game toolchain's symbols, which the app has)
 cargo rustc --lib --crate-type staticlib --target "$RT" --features tauri/custom-protocol --profile "$CARGO_PROFILE"
-mkdir -p "gen/apple/Externals/arm64/$CONF"
+mkdir -p "gen/apple/Externals/arm64/$CONF" gen/apple/assets
 cp "target/$RT/$CARGO_OUT/libffxi_launcher_lib.a" "gen/apple/Externals/arm64/$CONF/libapp.a"
 LDF=$(python3 -c "
 import json, shlex; j = json.load(open('$BUNDLE/toolchain.json'))

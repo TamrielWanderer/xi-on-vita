@@ -67,6 +67,9 @@ jobs:
     needs: check
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
@@ -123,6 +126,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: launcher/src-tauri
+      - name: Build the account provider
+        if: ${{ vars.PROVIDER_REPO != '' }}
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" "$GITHUB_WORKSPACE/provider-src/tools/package.py" --out "$RUNNER_TEMP/provider"
+          echo "XI_PROVIDER=$RUNNER_TEMP/provider" >> "$GITHUB_ENV"
       - name: Linux libraries and the Tauri CLI
         if: runner.os == 'Linux'
         run: |
@@ -306,17 +315,29 @@ jobs:
           echo "XI_PROVIDER=$RUNNER_TEMP/provider" >> "$GITHUB_ENV"
       # LLVM, CPython and capstone for iOS take about an hour: kept between runs
       - name: The game toolchain's dependencies
-        uses: actions/cache@v4
+        id: deps
+        uses: actions/cache/restore@v4
         with:
           path: .toolchains
           key: ios-deps-${{ hashFiles('tools/build_ios_deps.sh', 'tools/paths.py') }}
       - name: Build them
+        if: steps.deps.outputs.cache-hit != 'true'
         working-directory: ${{ github.workspace }}
         run: tools/build_ios_deps.sh
+      # saved here, so a later failure does not lose the hour
+      - name: Keep them
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .toolchains
+          key: ios-deps-${{ hashFiles('tools/build_ios_deps.sh', 'tools/paths.py') }}
+      - name: The translator's Python packages
+        run: python3 -m pip install --break-system-packages pefile capstone
       - name: Build the app
         env:
           XI_ROOT: ${{ github.workspace }}
           PYTHON: python3
+          XI_IOS_ARGS: --no-game
         run: |
           scripts/ios-build.sh ipa
           mkdir -p dist
@@ -337,6 +358,9 @@ jobs:
     needs: [check, build, android, ios]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -349,7 +373,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.check.outputs.version }}
-        working-directory: launcher/dist
+        working-directory: dist
         run: |
           sha256sum -- * > SHA256SUMS
           python3 - <<'EOF'

@@ -55,8 +55,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.4.10
-        CFBundleVersion: "0.4.10"
+        CFBundleShortVersionString: 0.4.13
+        CFBundleVersion: "0.4.13"
     entitlements:
       path: ffxi-launcher_iOS/ffxi-launcher_iOS.entitlements
     scheme:
