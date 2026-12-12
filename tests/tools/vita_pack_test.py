@@ -133,15 +133,15 @@ class RuntimeTest(unittest.TestCase):
             args = []
             for name, data in cases.items():
                 write(tmp, name, data)
-                write(tmp, name + '.z', vita_pack.pack(data) or data)
+                write(tmp, name + '.dat', vita_pack.pack(data) or data)
                 args += [os.path.join(tmp, name),
-                         os.path.join(tmp, name + '.z')]
+                         os.path.join(tmp, name + '.dat')]
             damaged = bytearray(vita_pack.pack(text))
             for at in range(len(damaged) // 2, len(damaged) // 2 + 64):
                 damaged[at] ^= 0x5a
-            write(tmp, 'damaged.z', damaged)
+            write(tmp, 'damaged.dat', damaged)
             subprocess.check_call(
-                [exe] + args + [os.path.join(tmp, 'damaged.z')])
+                [exe] + args + [os.path.join(tmp, 'damaged.dat')])
 
 
 if __name__ == '__main__':

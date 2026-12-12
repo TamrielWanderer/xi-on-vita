@@ -12,6 +12,7 @@
  */
 #pragma once
 
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -474,4 +475,59 @@ static void zf_close(struct zfile *z)
 	free(z->buf);
 	free(z->ends);
 	free(z);
+}
+
+/*
+ * The original size of the file at path, whose size on disk is given.
+ * The game asks FindFirstFile for a DAT's size before it reads it, so a
+ * compressed file must answer with its original's. Only the kinds of
+ * file vita_pack.py compresses are opened, and the answers are kept.
+ */
+static uint64_t zf_path_size(const char *path, uint64_t disk)
+{
+	static struct {
+		uint32_t hash, disk, size;
+	} kept[512];
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	size_t n = strlen(path);
+	const char *ext = n > 4 ? path + n - 4 : "";
+	uint8_t head[ZF_HEAD];
+	uint32_t hash = 2166136261u;
+	uint32_t size = (uint32_t)disk;
+	unsigned int slot;
+	int fd;
+
+	if (disk < ZF_HEAD || disk > 0xffffffffu || ext[0] != '.')
+		return disk;
+	if (((ext[1] | 32) != 'd' || (ext[2] | 32) != 'a' ||
+	     (ext[3] | 32) != 't') &&
+	    ((ext[1] | 32) != 'b' || (ext[2] | 32) != 'g' ||
+	     (ext[3] | 32) != 'w') &&
+	    ((ext[1] | 32) != 's' || (ext[2] | 32) != 'p' ||
+	     (ext[3] | 32) != 'w'))
+		return disk;
+	for (const char *c = path; *c; c++)
+		hash = (hash ^ (uint8_t)*c) * 16777619u;
+	hash |= 1;
+	slot = hash % 512;
+	pthread_mutex_lock(&lock);
+	if (kept[slot].hash == hash && kept[slot].disk == (uint32_t)disk) {
+		size = kept[slot].size;
+		pthread_mutex_unlock(&lock);
+		return size;
+	}
+	pthread_mutex_unlock(&lock);
+	fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return disk;
+	if (read(fd, head, sizeof(head)) == (ssize_t)sizeof(head) &&
+	    !memcmp(head, ZF_MAGIC, 8))
+		size = zf_u32(head + 8);
+	close(fd);
+	pthread_mutex_lock(&lock);
+	kept[slot].hash = hash;
+	kept[slot].disk = (uint32_t)disk;
+	kept[slot].size = size;
+	pthread_mutex_unlock(&lock);
+	return size;
 }

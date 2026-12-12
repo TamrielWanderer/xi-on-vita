@@ -51,6 +51,7 @@ static void compare(const char *orig, const char *copy)
 	uint8_t *want = slurp(orig, &size);
 	PlatFile *f = plat_file_open(copy, PLAT_READ);
 	uint8_t *got = malloc((size_t)size + 70000);
+	PlatStat st;
 	int64_t n;
 
 	check(want && size >= 0, "read the original", orig);
@@ -58,6 +59,9 @@ static void compare(const char *orig, const char *copy)
 	if (!want || !f || size < 0)
 		return;
 	check(plat_file_size(f) == size, "size", copy);
+	check(plat_stat(copy, &st) && st.size == (uint64_t)size, "stat", copy);
+	check(plat_stat(copy, &st) && st.size == (uint64_t)size, "stat again",
+	      copy);
 	n = plat_file_read(f, got, (uint32_t)size + 100);
 	check(n == size && !memcmp(got, want, (size_t)size), "whole read",
 	      copy);

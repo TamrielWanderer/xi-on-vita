@@ -67,6 +67,8 @@ python3 tools/build_vita.py setup --dir <ux0 root> --game "<game folder>" --comp
   shrink is copied as it is.
 - `runtime/portable/zfile.h` reads them back inside `plat_posix.c`, so
   the game sees the original file. A damaged block fails the read.
+- `FindFirstFile` reports the original's size. The game asks it for a
+  DAT's size before reading.
 - Running `setup --compress` over an earlier plain copy rewrites only
   the files that shrink.
 - `--verify` reads the copy back, compares it with the game's files and
