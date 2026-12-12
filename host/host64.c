@@ -279,6 +279,32 @@ static void probe_hooks_init(void)
 	rt_log("[recomp] d3d8: characters' occlusion probes %s\n",
 	       ok ? "answered without drawing" :
 		    "drawn as the game draws them");
+#elif defined(__vita__)
+	/*
+	 * This build's metadata has no wrap for the occlusion test. Where
+	 * its first bytes are is logged, so the wrap can be added.
+	 */
+	static const uint8_t entry[16] = { 0x83, 0xec, 0x18, 0x53, 0x55, 0x56,
+					   0x57, 0x8b, 0x7c, 0x24, 0x2c, 0x89,
+					   0x4c, 0x24, 0x14, 0xd9 };
+	int found = 0;
+
+	for (uint32_t a = 0x10001000u; a < 0x10400000u && found < 4; ++a) {
+		if (!(a & 0xfffu) && !gwin_is_committed(a + RD)) {
+			a += 0xfffu;
+			continue;
+		}
+		if (rd8(a + RD) != entry[0] ||
+		    ((a + 15u) & ~0xfffu) != (a & ~0xfffu))
+			continue;
+		if (!memcmp(GUEST_PTR(a + RD), entry, sizeof(entry))) {
+			rt_log("[recomp] d3d8: the occlusion test's first bytes are at %08x\n",
+			       a);
+			found++;
+		}
+	}
+	if (!found)
+		rt_log("[recomp] d3d8: the occlusion test's first bytes were not found\n");
 #endif
 }
 

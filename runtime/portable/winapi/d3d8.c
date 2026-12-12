@@ -4837,6 +4837,23 @@ static void IDirect3DDevice8_CopyRects(Guest *g)
 		g_bb_stretch.tex = NULL;
 #endif
 	int s_gpu = gpu_owned(s), d_gpu = gpu_owned(d);
+#ifdef __vita__
+	/*
+	 * A character's occlusion probe. With occlusion off its lock reads
+	 * fully visible whatever the copy holds (lock_rect), and a copy here
+	 * waits for the GPU. The sky's probe is read, so it is copied.
+	 */
+	if (s_gpu && d_gpu && d->width == 16 && d->height == 16 &&
+	    !g_occlusion && !probe_forced() && !g_probe_sky) {
+		static int said;
+
+		if (!said)
+			rt_log("[recomp] d3d8: occlusion probe copies from a %ux%u target are skipped\n",
+			       s->width, s->height);
+		said = 1;
+		RET(D3D_OK, 6);
+	}
+#endif
 	uint32_t n = ARG(2) ? ARG(3) : 1, blk = fmt_block(s->format),
 		 unit = blk ? 4 : 1, bpp = blk ? blk : fmt_bytes(s->format);
 	uint32_t sp = fmt_pitch(s->format, s->width),
