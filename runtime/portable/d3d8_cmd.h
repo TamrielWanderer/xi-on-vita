@@ -44,7 +44,7 @@ d3dw_after_sync(void); /* d3d8.c: the worker idle, on the game's thread */
 
 /* Where a wait is, for the Vita's sampler (thunk.c). */
 #ifdef __vita__
-#include "thunk.h"
+#include "winapi/thunk.h"
 #define D3DW_AT(s) (rt_prof_at = (s))
 #else
 #define D3DW_AT(s) ((void)(s))
