@@ -27,7 +27,11 @@
 #define GXM_CH_BONES 128
 #define GXM_CH_FLOATS ((GXM_CH_HEAD + 3 * GXM_CH_BONES) * 4)
 
-/* The program text below spells these out: u_c[417], 33.5, 127.0. */
+/*
+ * The program text below spells these out: u_c[417], 33.0, 127.0. Every
+ * index it casts to int is a whole number, so it does not matter whether
+ * the GPU's cast truncates or rounds.
+ */
 _Static_assert(GXM_CH_HEAD == 33 && GXM_CH_BONES == 128,
 	       "change GXM_CHARS_VS with them");
 
@@ -76,8 +80,8 @@ static const char GXM_CHARS_VS[] =
 	"  float4 vb = float4(a_pb.xyz * sb, a_pb.w);\n"
 	"  float3 na = a_na * sa;\n"
 	"  float3 nb = a_nb * sb;\n"
-	"  float fa = 3.0 * clamp(bi.x, 0.0, 127.0) + 33.5;\n"
-	"  float fb = 3.0 * clamp(bi.y, 0.0, 127.0) + 33.5;\n"
+	"  float fa = 3.0 * floor(clamp(bi.x, 0.0, 127.0) + 0.5) + 33.0;\n"
+	"  float fb = 3.0 * floor(clamp(bi.y, 0.0, 127.0) + 0.5) + 33.0;\n"
 	"  float4 a0 = u_c[(int)fa];\n"
 	"  float4 a1 = u_c[(int)(fa + 1.0)];\n"
 	"  float4 a2 = u_c[(int)(fa + 2.0)];\n"

@@ -162,6 +162,16 @@ static void reference(struct out *o, const GfxCharVertex *v,
 	o->col[3] = s->mat_diffuse[3];
 }
 
+/* The first float4 of a bone, as GXM_CHARS_VS finds it. */
+static int bone_row(float bone)
+{
+	float f =
+		3.0f * floorf(fminf(fmaxf(bone, 0.0f), 127.0f) + 0.5f) + 33.0f;
+
+	/* Whole, so a cast that rounds gives the same row. */
+	return (int)lroundf(f) == (int)f ? (int)f : -1;
+}
+
 /* GXM_CHARS_VS, a line at a time. u is u_c as floats. */
 static void program(struct out *o, const GfxCharVertex *v, const float *u)
 {
@@ -190,8 +200,8 @@ static void program(struct out *o, const GfxCharVertex *v, const float *u)
 	}
 	va[3] = v->a[3];
 	vb[3] = v->b[3];
-	a = u + 4 * (int)(3.0f * fminf(fmaxf(bi[0], 0.0f), 127.0f) + 33.5f);
-	b = u + 4 * (int)(3.0f * fminf(fmaxf(bi[1], 0.0f), 127.0f) + 33.5f);
+	a = u + 4 * bone_row(bi[0]);
+	b = u + 4 * bone_row(bi[1]);
 	for (int c = 0; c < 3; ++c) {
 		p[c] = dot4(va, a + 4 * c) + dot4(vb, b + 4 * c);
 		n[c] = dot3(na, a + 4 * c) + dot3(nb, b + 4 * c);
