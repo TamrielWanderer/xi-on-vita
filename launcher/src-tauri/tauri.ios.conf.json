@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "com.rubymatrix.xionanything",
+  "productName": "XI on Anything",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "XI on Anything",
+        "url": "mobile.html"
+      }
+    ]
+  },
+  "bundle": {
+    "resources": {
+      "../phone-wallpapers/portrait/": "wallpapers/portrait/",
+      "../phone-wallpapers/landscape/": "wallpapers/landscape/"
+    },
+    "iOS": {
+      "minimumSystemVersion": "17.0"
+    }
+  }
+}

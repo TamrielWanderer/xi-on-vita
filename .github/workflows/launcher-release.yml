@@ -1,0 +1,381 @@
+# Builds the launcher for macOS, Windows, Linux, Android and iOS and publishes them as one release
+# of this repository: its install.sh installs the latest one, and launchers update from it
+# (src-tauri/src/selfupdate.rs). It also builds the Android and iPhone apps.
+#
+#   tools/release.sh       checks the version and pushes the tag v<version>, which runs this:
+#                          nothing else does (no pull requests, no runs by hand)
+#
+# A tag's builds skip artifacts (the account's storage quota): each uploads straight to a draft
+# draft release, which only the repository's writers see, and publish adds latest.json and
+# SHA256SUMS, then makes it public. A failed run leaves the draft; running the tag again reuses it.
+#
+# Secrets:
+#   TAURI_SIGNING_PRIVATE_KEY           the updater key (cargo tauri signer generate); its public
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  half is plugins.updater.pubkey in tauri.conf.json
+#   ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASS   the Android signing key (PKCS#12, alias xi), base64;
+#                                       keep it: Android refuses an update signed with another key
+#   PROVIDER_TOKEN                      optional: reads the account provider's private repository
+#                                       (variables PROVIDER_REPO and PROVIDER_REF, a tag or commit, name it)
+#
+# Each release carries, besides what Tauri's updater reads (latest.json and the .sig files):
+#   XI-on-Mac-macos-arm64.zip             the app, for install.sh and launchers up to v0.1.3
+#   XI-on-Mac-macos-arm64.app.tar.gz      the same app, for the updater
+#   XI-on-Anything-windows-x64-setup.exe  the Windows installer (the updater runs it too)
+#   XI-on-Anything-linux-x86_64.AppImage  Linux on x86_64 (the Steam Deck)
+#   XI-on-Anything-linux-aarch64.AppImage Linux on arm64
+#   XI-on-Anything-android-arm64.apk      the Android app (signed with ANDROID_KEYSTORE_B64's key)
+#   XI-on-Anything-ios.ipa                the iPhone and iPad app, unsigned, for Sideloadly
+#   SHA256SUMS                            of all of them
+name: Launcher release
+
+# Only a release's tag runs it: no pull requests, no runs by hand.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  PUBLIC_REPO: ${{ github.repository }}
+  TAURI_CLI: "@tauri-apps/cli@2"
+
+defaults:
+  run:
+    working-directory: launcher
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Version
+        run: |
+          version="$(jq -r .version src-tauri/tauri.conf.json)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME, but tauri.conf.json says $version"
+            exit 1
+          fi
+
+  draft:
+    needs: check
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Draft release
+        run: |
+          draft="$(gh release view "$TAG" --repo "$PUBLIC_REPO" --json isDraft -q .isDraft 2>/dev/null || true)"
+          if [ "$draft" = false ]; then
+            echo "::error::$PUBLIC_REPO already has $TAG published"
+            exit 1
+          fi
+          if [ -z "$draft" ]; then
+            gh release create "$TAG" --repo "$PUBLIC_REPO" --draft --title "XI on Anything $VERSION" --notes "Building."
+          fi
+
+  build:
+    needs: [check, draft]
+    # a branch's run skips draft; a tag's waits for it
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.draft.result != 'failure' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: darwin-aarch64
+          - os: windows-latest
+            platform: windows-x86_64
+          - os: ubuntu-22.04
+            platform: linux-x86_64
+          - os: ubuntu-22.04-arm
+            platform: linux-aarch64
+    runs-on: ${{ matrix.os }}
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: launcher
+    steps:
+      - uses: actions/checkout@v4
+      # An account provider is optional (docs/provider.md). With PROVIDER_REPO set, its package is
+      # built here and linked in through XI_PROVIDER.
+      - name: Account provider
+        if: ${{ vars.PROVIDER_REPO != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.PROVIDER_REPO }}
+          token: ${{ secrets.PROVIDER_TOKEN }}
+          ref: ${{ vars.PROVIDER_REF }}
+          path: provider-src
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher/src-tauri
+      - name: Linux libraries and the Tauri CLI
+        if: runner.os == 'Linux'
+        run: |
+          # what tools/linux/Dockerfile installs (Ubuntu 22.04: the AppImage runs on glibc 2.35 and later)
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config file patchelf xdg-utils squashfs-tools \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev libssl-dev
+          # appimage.sh runs `cargo tauri`
+          cargo install tauri-cli --version "^2" --locked
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        working-directory: launcher/src-tauri
+        run: |
+          npx --yes "$TAURI_CLI" build --bundles app
+          app="target/release/bundle/macos/XI on Anything.app"
+          # one ad hoc signature over the whole bundle, resources included (no Apple Developer ID
+          # yet), which launchers up to v0.1.3 check before they swap it in
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          mkdir -p ../dist
+          # the zip keeps the old name, which launchers up to v0.1.3 look for; the app renames
+          # itself when it first runs (appicon.rs)
+          old="$RUNNER_TEMP/XI on Mac.app"
+          ditto "$app" "$old"
+          ditto -c -k --keepParent "$old" ../dist/XI-on-Mac-macos-arm64.zip
+          # the updater's archive of the signed app (Tauri's own was packed before codesign)
+          tar -C "$(dirname "$app")" -czf ../dist/XI-on-Mac-macos-arm64.app.tar.gz "XI on Anything.app"
+          npx --yes "$TAURI_CLI" signer sign ../dist/XI-on-Mac-macos-arm64.app.tar.gz
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        working-directory: launcher/src-tauri
+        run: |
+          npx --yes "$TAURI_CLI" build --bundles nsis
+          mkdir -p ../dist
+          setup="$(ls target/release/bundle/nsis/*-setup.exe)"
+          cp "$setup" ../dist/XI-on-Anything-windows-x64-setup.exe
+          cp "$setup.sig" ../dist/XI-on-Anything-windows-x64-setup.exe.sig
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          # packed the way the Steam Deck needs (fribidi carried along), as release.sh's Docker step did
+          tools/linux/appimage.sh
+          mkdir -p dist
+          image="XI-on-Anything-linux-$(uname -m).AppImage"
+          cp "build/$image" dist/
+          # the updater's signature of that AppImage (appimage.sh packs after Tauri, so Tauri's own is
+          # of another file)
+          npx --yes "$TAURI_CLI" signer sign "dist/$image"
+
+      - name: Upload to the draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" --repo "$PUBLIC_REPO" --clobber dist/*
+
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type != 'tag'
+        with:
+          name: launcher-${{ matrix.platform }}
+          path: launcher/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  # The phone apps: the launcher and the game in one app, the same auth, installs and addons as the
+  # desktop (docs/platforms/android.md, ios.md). Built from the same commit and uploaded to the same
+  # draft. The launcher's own updater does not read them: players install them by hand.
+  android:
+    needs: [check, draft]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.draft.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    env:
+      NDK: 27.0.12077973
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher/src-tauri
+      - name: Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" "build-tools;36.0.0" "platforms;android-36"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+      - name: Account provider
+        if: ${{ vars.PROVIDER_REPO != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.PROVIDER_REPO }}
+          token: ${{ secrets.PROVIDER_TOKEN }}
+          ref: ${{ vars.PROVIDER_REF }}
+          path: provider-src
+      - name: Build the account provider
+        if: ${{ vars.PROVIDER_REPO != '' }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/provider-src/tools/package.py" --target aarch64-linux-android --out "$RUNNER_TEMP/provider"
+          echo "XI_PROVIDER=$RUNNER_TEMP/provider" >> "$GITHUB_ENV"
+      - name: The game, split for the phone
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 tools/android_deps.py
+          python3 tools/build_android.py host --native-tls --split-game
+          python3 tools/build_android_apk.py --bundle "$RUNNER_TEMP/xi-bundle"
+          echo "XI_ANDROID_BUNDLE=$RUNNER_TEMP/xi-bundle" >> "$GITHUB_ENV"
+      - name: Build the app
+        working-directory: launcher/src-tauri
+        run: npx --yes "$TAURI_CLI" android build --apk --target aarch64
+      - name: Sign
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          # Android accepts an update only when the same key signed it: a tag needs the real key
+          if [ -z "$KEYSTORE_B64" ]; then
+            [ "$GITHUB_REF_TYPE" = tag ] && { echo "::error::ANDROID_KEYSTORE_B64 is not set"; exit 1; }
+            keytool -genkeypair -keystore "$RUNNER_TEMP/ks.p12" -storetype PKCS12 -alias xi -keyalg RSA -keysize 2048 \
+              -validity 30 -dname CN=test -storepass test1234
+            KEYSTORE_PASS=test1234
+          else
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ks.p12"
+          fi
+          apk="$(find src-tauri/gen/android/app/build/outputs/apk -name '*-unsigned.apk' | head -1)"
+          mkdir -p dist
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$RUNNER_TEMP/ks.p12" --ks-key-alias xi \
+            --ks-pass env:KEYSTORE_PASS --out dist/XI-on-Anything-android-arm64.apk "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify dist/XI-on-Anything-android-arm64.apk
+      - name: Upload to the draft release
+        if: github.ref_type == 'tag'
+        run: gh release upload "$GITHUB_REF_NAME" --repo "$PUBLIC_REPO" --clobber dist/*
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type != 'tag'
+        with:
+          name: launcher-android
+          path: launcher/dist/
+          if-no-files-found: error
+
+  # The .ipa is unsigned: the player signs it with Sideloadly and their own Apple account.
+  ios:
+    needs: [check, draft]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.draft.result != 'failure' }}
+    runs-on: macos-15
+    env:
+      XI_TOOLCHAINS: ${{ github.workspace }}/.toolchains
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher/src-tauri
+      - name: Account provider
+        if: ${{ vars.PROVIDER_REPO != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.PROVIDER_REPO }}
+          token: ${{ secrets.PROVIDER_TOKEN }}
+          ref: ${{ vars.PROVIDER_REF }}
+          path: provider-src
+      - name: Build the account provider
+        if: ${{ vars.PROVIDER_REPO != '' }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/provider-src/tools/package.py" --target aarch64-apple-ios --out "$RUNNER_TEMP/provider"
+          echo "XI_PROVIDER=$RUNNER_TEMP/provider" >> "$GITHUB_ENV"
+      # LLVM, CPython and capstone for iOS take about an hour: kept between runs
+      - name: The game toolchain's dependencies
+        uses: actions/cache@v4
+        with:
+          path: .toolchains
+          key: ios-deps-${{ hashFiles('tools/build_ios_deps.sh', 'tools/paths.py') }}
+      - name: Build them
+        working-directory: ${{ github.workspace }}
+        run: tools/build_ios_deps.sh
+      - name: Build the app
+        env:
+          XI_ROOT: ${{ github.workspace }}
+          PYTHON: python3
+        run: |
+          scripts/ios-build.sh ipa
+          mkdir -p dist
+          cp build/ios/XI-on-Anything.ipa dist/XI-on-Anything-ios.ipa
+      - name: Upload to the draft release
+        if: github.ref_type == 'tag'
+        run: gh release upload "$GITHUB_REF_NAME" --repo "$PUBLIC_REPO" --clobber dist/*
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type != 'tag'
+        with:
+          name: launcher-ios
+          path: launcher/dist/
+          if-no-files-found: error
+
+  publish:
+    needs: [check, build, android, ios]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: The draft's files
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$PUBLIC_REPO" --dir dist
+          # an earlier run's, made again below
+          rm -f dist/SHA256SUMS dist/latest.json
+      - name: SHA256SUMS and latest.json
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.check.outputs.version }}
+        working-directory: launcher/dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          python3 - <<'EOF'
+          import datetime, json, os
+          tag, base = os.environ['TAG'], 'https://github.com/%s/releases/download/%s/' % (os.environ['PUBLIC_REPO'], os.environ['TAG'])
+          files = {'darwin-aarch64': 'XI-on-Mac-macos-arm64.app.tar.gz',
+                   'windows-x86_64': 'XI-on-Anything-windows-x64-setup.exe',
+                   'linux-x86_64': 'XI-on-Anything-linux-x86_64.AppImage',
+                   'linux-aarch64': 'XI-on-Anything-linux-aarch64.AppImage'}
+          platforms = {p: {'signature': open(f + '.sig').read().strip(), 'url': base + f} for p, f in files.items()}
+          json.dump({'version': os.environ['VERSION'], 'notes': 'XI on Anything ' + tag,
+                     'pub_date': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                     'platforms': platforms}, open('latest.json', 'w'), indent=1)
+          EOF
+          cat SHA256SUMS latest.json
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          cat > notes.md <<EOF
+          **macOS** (Apple silicon): paste into Terminal
+
+          \`\`\`bash
+          curl -fsSL https://raw.githubusercontent.com/$PUBLIC_REPO/main/install.sh | bash
+          \`\`\`
+
+          **Windows**: download and run [XI-on-Anything-windows-x64-setup.exe](https://github.com/$PUBLIC_REPO/releases/download/$TAG/XI-on-Anything-windows-x64-setup.exe). If Windows says it protected your PC, click *More info*, then *Run anyway*.
+
+          **Linux and the Steam Deck**: download [XI-on-Anything-linux-x86_64.AppImage](https://github.com/$PUBLIC_REPO/releases/download/$TAG/XI-on-Anything-linux-x86_64.AppImage) (or [the aarch64 one](https://github.com/$PUBLIC_REPO/releases/download/$TAG/XI-on-Anything-linux-aarch64.AppImage) for arm64), make it executable and run it.
+
+          Installed launchers update themselves. Built from commit \`${GITHUB_SHA:0:12}\`.
+          EOF
+          gh release upload "$TAG" --repo "$PUBLIC_REPO" --clobber dist/SHA256SUMS dist/latest.json
+          # public only now, with every file in place, so install.sh and launchers never see a
+          # release with files missing
+          gh release edit "$TAG" --repo "$PUBLIC_REPO" --title "XI on Anything $VERSION" --notes-file notes.md --draft=false

@@ -1,0 +1,62 @@
+[package]
+name = "ffxi-launcher"
+version = "0.4.10"
+description = "Signs in and runs the recompiled FINAL FANTASY XI (host64)"
+edition = "2021"
+publish = false
+
+# the app is the library: the desktop binary (main.rs) runs it, and Tauri's Android project loads it
+[lib]
+name = "ffxi_launcher_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+serde_json = "1"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+keyring = { version = "3", features = ["apple-native", "windows-native"] }
+md-5 = "0.10"
+sha2 = "0.10"
+sha1 = "0.10"
+ring = "0.17"
+flate2 = "1"
+crc32fast = "1"
+encoding_rs = "0.8"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = "3"
+tar = "0.4"
+zip = { version = "8", default-features = false, features = ["deflate"] }
+gilrs = "0.11"
+msi = "0.8"
+miniz_oxide = "0.8"
+
+# Android: starting the game's activity (android_game.rs), through the VM Tauri's activity runs in
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
+# free space where the game installs (gamefiles::free_bytes)
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
+
+# The iOS app's release (scripts/ios-build.sh ipa): line tables on, which makes swift-rs build Tauri's
+# Swift parts in their debug configuration, whose C entry points stay exported (Xcode 27's release
+# build makes them local, and the app's link fails)
+[profile.ios-release]
+inherits = "release"
+debug = "line-tables-only"
+strip = false
