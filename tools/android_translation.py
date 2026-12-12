@@ -11,6 +11,7 @@ addresses checked here are metadata; no game code is embedded in this tool or th
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -46,6 +47,26 @@ def android_build(original, image=None, retail=None):
             raise ValueError('unvalidated probe metadata')
         result['wraps'].update(extra)
     return result
+
+
+def stub_build():
+    """For a build with no game files (CI): the newest known build's record, as buildinfo.current() has it.
+
+    The Android wraps are left to the phone's own translation.
+    """
+    label = list(buildinfo.known())[-1]
+    os.makedirs(os.path.dirname(buildinfo.CHOSEN), exist_ok=True)
+    buildinfo.record(label, '')
+    return buildinfo.current()
+
+
+def stub_generate():
+    """Stands in for the translation: the two includes every translated file has, so the kit finds its headers."""
+    for part in ('android-all', 'ffxi'):
+        folder = ROOT / 'generated' / part
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'funcs.h').write_text('#pragma once\n#include "guest.h"\n')
+        (folder / 'f_0.c').write_text('#include "runtime.h"\n#include "funcs.h"\n')
 
 
 def generate(configuration):

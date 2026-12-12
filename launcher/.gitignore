@@ -1,0 +1,19 @@
+# build output, captures and decoded transcripts (they hold account details)
+build/
+
+# Tauri: generated schemas and cargo output. The Android project (cargo tauri android init, then
+# edited) is source; its own .gitignore keeps its builds out.
+src-tauri/gen/*
+!src-tauri/gen/android/
+!src-tauri/gen/apple/
+src-tauri/target/
+
+__pycache__/
+*.pyc
+.DS_Store
+
+session.log
+siqs.dat
+
+# a built account provider (docs/provider.md)
+provider-dist/
