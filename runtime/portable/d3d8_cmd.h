@@ -112,16 +112,7 @@ static D3dwBatch *d3dw_batch_get(void)
 	D3dwBatch *b = (D3dwBatch *)calloc(1, sizeof *b);
 	if (b) {
 		b->cap = D3DW_FLUSH_BYTES * 2;
-#ifdef __vita__
-		size_t before = b->cap;
-#endif
 		b->p = (uint8_t *)malloc(b->cap);
-#ifdef __vita__
-		fprintf(stderr,
-			"[d3d8] worker batch %p on thread %u: size %u before its data, %u after, data %p\n",
-			(void *)b, plat_thread_id(), (unsigned int)before,
-			(unsigned int)b->cap, (void *)b->p);
-#endif
 	}
 	if (!b || !b->p) {
 		fprintf(stderr, "d3d8 worker: out of memory for a batch\n");
@@ -233,6 +224,11 @@ static void d3dw_start(int can)
          * runs until it waits, so one sharing the render thread's core took turns with it); FFXI_D3D_WORKER_CORE */
 		const char *ce = getenv("FFXI_D3D_WORKER_CORE");
 
+		/*
+		 * The first batch before the thread exists, so the two
+		 * never allocate at the same moment at the start.
+		 */
+		g_w.cur = d3dw_batch_get();
 		D3DW_AT("worker start: thread");
 		if (plat_thread_start_core(d3dw_worker, NULL,
 					   ce && *ce ? atoi(ce) : 2)) {
@@ -242,6 +238,8 @@ static void d3dw_start(int can)
 			 * game's thread runs.
 			 */
 			D3DW_AT("worker start: thread made");
+			for (int i = 0; i < 1000 && !g_w.worker_tid; ++i)
+				plat_sleep_ms(1);
 			g_w.threaded = 1,
 			rt_set_log_lock(d3dw_log_lock, d3dw_log_unlock);
 			gheap_threaded();
@@ -329,29 +327,23 @@ static void *d3dw_rec(uint32_t op, uint32_t bytes)
 		abort();
 	}
 	D3DW_AT("worker record: batch");
-#ifdef __vita__
-	D3dwBatch *had = g_w.cur;
-#endif
 	if (!g_w.cur)
 		g_w.cur = d3dw_batch_get();
 	D3DW_AT("worker record: room");
 	D3dwBatch *b = g_w.cur;
 	size_t size = D3DW_ALIGN16(sizeof(D3dwRec) + bytes);
-#ifdef __vita__
-	if (g_w.recs < 4 || !b->cap || b->n > b->cap) {
+	if (!b->p || !b->cap || b->n > b->cap) {
+		/*
+		 * Seen on the Vita: the first batch came back from
+		 * d3dw_batch_get with every field zero.
+		 */
 		fprintf(stderr,
-			"[d3d8] worker record %u: op %u, %u bytes, batch %p (was %p) data %p, %u of %u used, %u records, free ring %u to %u\n",
-			(unsigned int)g_w.recs, op, (unsigned int)size,
-			(void *)b, (void *)had, (void *)b->p,
-			(unsigned int)b->n, (unsigned int)b->cap, b->recs,
-			g_w.ftail, g_w.fhead);
-		fprintf(stderr,
-			"[d3d8] worker record on thread %u, the game's is %u, the worker's %u\n",
-			plat_thread_id(), g_w.front_tid, g_w.worker_tid);
-		if (!b->cap || b->n > b->cap)
-			abort();
+			"[d3d8] worker: batch %p lost its data (%p, %u of %u used); made again\n",
+			(void *)b, (void *)b->p, (unsigned int)b->n,
+			(unsigned int)b->cap);
+		g_w.cur = NULL;
+		b = g_w.cur = d3dw_batch_get();
 	}
-#endif
 	if (b->n + size > b->cap) {
 		D3DW_AT("worker record: grow");
 		while (b->n + size > b->cap)
