@@ -1953,6 +1953,15 @@ static int settings_dword(const char *name, int dflt)
 	snprintf(want, sizeof want, "\"%s\"=dword:", name);
 	int v = dflt, found = 0;
 	FILE *f = g_settings_reg[0] ? fopen(g_settings_reg, "r") : NULL;
+#ifdef __vita__
+	/* The screen's size is fixed (host64.c vita_screen), saved or not. */
+	if (!strcmp(name, "0001") || !strcmp(name, "0037") ||
+	    !strcmp(name, "0002") || !strcmp(name, "0038")) {
+		if (f)
+			fclose(f);
+		return name[3] == '1' || name[3] == '7' ? 960 : 544;
+	}
+#endif
 	if (f) {
 		while (fgets(line, sizeof line, f))
 			if (!strncmp(line, want, strlen(want)))
@@ -2036,6 +2045,7 @@ static void lists_fill(void)
 		display ? SDL_GetDesktopDisplayMode(display) : NULL;
 	if (desk)
 		res_add(desk->w, desk->h);
+#ifndef __vita__
 	if (g_res.n < 2) {
 		static const int COMMON[][2] = {
 			{ 1280, 720 },	{ 1600, 900 },	{ 1920, 1080 },
@@ -2044,6 +2054,7 @@ static void lists_fill(void)
 		for (size_t i = 0; i < sizeof COMMON / sizeof COMMON[0]; ++i)
 			res_add(COMMON[i][0], COMMON[i][1]);
 	}
+#endif
 	res_add(g_win_w, g_win_h);
 	fprintf(stderr,
 		"[modern] display: %dx%d, menus %dx%d, background %d (%s); %d sizes, at %s; scale at %s\n",

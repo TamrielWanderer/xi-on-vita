@@ -1499,6 +1499,24 @@ static float fx_peek(const char *key, float def)
  * FFXI_WORLD_SIZE=<w>x<h> (or <n> for a square) sets another size, and
  * FFXI_WORLD_SIZE=config keeps the settings file's.
  */
+#ifdef __vita__
+/*
+ * The Vita has one screen size. A saved settings file can hold another,
+ * since Config > Display saves what it is given. The game would then draw
+ * several times the pixels for a 960x544 screen.
+ */
+static void vita_screen(void)
+{
+	static const char KEY[] =
+		"HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI";
+
+	reg_override_dword(KEY, "0001", 960);
+	reg_override_dword(KEY, "0002", 544);
+	reg_override_dword(KEY, "0037", 960);
+	reg_override_dword(KEY, "0038", 544);
+}
+#endif
+
 static void world_size(void)
 {
 	static const char KEY[] =
@@ -1515,6 +1533,9 @@ static void world_size(void)
 	}
 	if (!reg_get_dword(KEY, "0001", &w) || !reg_get_dword(KEY, "0002", &h))
 		w = h = 0;
+#ifdef __vita__
+	w = 960, h = 544; /* vita_screen's */
+#endif
 	if (env && *env) {
 		if (sscanf(env, "%ux%u", &bw, &bh) < 2)
 			bh = bw = (uint32_t)strtoul(env, NULL, 10);
@@ -2965,6 +2986,9 @@ int main(int argc, char **argv)
 		g_switch_menu_w = (int)v[4],
 		g_switch_menu_h = (int)v[5]; /* switch_fit keeps them */
 	}
+#endif
+#ifdef __vita__
+	vita_screen();
 #endif
 #if !defined(FFXI_WII) && !defined(__SWITCH__)
 	world_size(); /* after display_fit_start, which sizes a phone */
