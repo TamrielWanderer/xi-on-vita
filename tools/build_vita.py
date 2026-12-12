@@ -263,12 +263,31 @@ def link_vpk(objs, name, libs, title, title_id, extra_files=()):
     rsp = OUT / (name + '.rsp')
     rsp.write_text('\n'.join('"' + str(o).replace('\\', '/') + '"'
                              for o in objs) + '\n')
-    # -q keeps the relocations vita-elf-create reads.
-    run([tc.tool('g++'), '-g'] + ARCH
-        + ['-Wl,-q', '-Wl,--gc-sections',
-           '-Wl,-Map,' + str(OUT / (name + '.map')), '@' + str(rsp)]
-        + ['-Wl,--start-group'] + libs + ['-Wl,--end-group', '-o', elf])
-    run([tc.sdk_tool('vita-elf-create'), elf, velf])
+
+    def link(extra):
+        # -q keeps the relocations vita-elf-create reads.
+        run([tc.tool('g++'), '-g'] + ARCH
+            + ['-Wl,-q', '-Wl,--gc-sections',
+               '-Wl,-Map,' + str(OUT / (name + '.map')), '@' + str(rsp)]
+            + extra
+            + ['-Wl,--start-group'] + libs + ['-Wl,--end-group', '-o', elf])
+
+    link([])
+    try:
+        run([tc.sdk_tool('vita-elf-create'), elf, velf])
+    except subprocess.CalledProcessError:
+        # vita-elf-create puts its module data after the code, before the
+        # data's page. When the code ends too near that page there is no
+        # room, so some padding moves the code's end.
+        print('no room after the code for the module data: '
+              'linking again with padding', flush=True)
+        pad = OUT / (name + '.pad.S')
+        pad.write_text('\t.section .text.xi_pad,"ax",%progbits\n'
+                       '\t.global xi_pad\nxi_pad:\n\t.space 16384\n')
+        pad_o = OUT / (name + '.pad.o')
+        run([tc.tool('gcc')] + ARCH + ['-c', pad, '-o', pad_o])
+        link([pad_o, '-Wl,--undefined=xi_pad'])
+        run([tc.sdk_tool('vita-elf-create'), elf, velf])
     run([tc.sdk_tool('vita-make-fself'), '-c', '-a', AUTH_ID, velf, eboot])
     run([tc.sdk_tool('vita-mksfoex'), '-s', 'TITLE_ID=' + title_id,
          '-s', 'APP_VER=' + app_ver(), '-d', f'ATTRIBUTE2={ATTRIBUTE2}',
