@@ -10,6 +10,9 @@
   python3 tools/build_posix.py vfstest                   the game's paths to host paths (runtime/portable/vfs.c),
         without the game (tests/runtime/vfs_test.c)
   python3 tools/build_posix.py keytest                   the graphics back ends' map hash and compare
+  python3 tools/build_posix.py gxmcharstest              PS Vita characters
+        (runtime/portable/gfx/gfx_gxm_chars.h): the uniform packing,
+        without a console (tests/gfx/gxm_chars_test.c)
   python3 tools/build_posix.py grasstest                 grass tufts
         (runtime/portable/gfx/gfx_key.h), without a GPU (tests/gfx/gfx_key_test.c)
   python3 tools/build_posix.py pacetest                  frame pacing
@@ -630,6 +633,14 @@ def keytest():
     run(['build/gfx_key_test'])
 
 
+def gxmcharstest():
+    """gfx_gxm_chars.h on this host: tests/gfx/gxm_chars_test.c."""
+    os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
+    run(CC + CFLAGS + ['-o', 'build/gxm_chars_test',
+                       'tests/gfx/gxm_chars_test.c', '-lm'])
+    run(['build/gxm_chars_test'])
+
+
 def pacetest():
     """host/pace.c against a made-up display: tests/host/pace_test.c."""
     os.makedirs(os.path.join(ROOT, 'build'), exist_ok=True)
@@ -842,6 +853,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('target', choices=[
         'prepare', 'boot64', 'host64', 'gfxtest', 'vfstest', 'keytest',
+        'gxmcharstest',
         'grasstest', 'pacetest', 'giltest', 'datuitest', 'app', 'kit',
         'desktop'])
     ap.add_argument('--out', default='build/kit')  # kit: where it goes
@@ -869,6 +881,8 @@ def main():
         return vfstest()
     if args.target == 'keytest':
         return keytest()
+    if args.target == 'gxmcharstest':
+        return gxmcharstest()
     if args.target == 'grasstest':
         return grasstest()
     if args.target == 'pacetest':

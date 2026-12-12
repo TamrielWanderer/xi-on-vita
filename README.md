@@ -70,7 +70,7 @@ game can use the fourth core.
 | Build | The VPK builds on a PC with VitaSDK. You supply your own game files. Nothing from Square Enix is in this repo or in CI. |
 | Start and sign-in | Works: title screen, sign-in, character select. |
 | In the world | Works: running around, changing zones and fighting. |
-| Graphics | The GXM renderer draws the world, characters and menus. Characters are skinned on NEON. A few effects are still missing (depth bias, region clip). |
+| Graphics | The GXM renderer draws the world, characters and menus. Characters are skinned on NEON, or on the GPU with `FFXI_SCENE_CHARS=1` in `run.args` (not tested yet). A few effects are still missing (depth bias, region clip). |
 | Speed | About 11 to 15 fps in the open world, up to 40 in menus and quiet spots, about 6 in heavy scenes. The goal is 30. |
 | Sound | Title music plays. Sound in the world is not confirmed yet. |
 | Game data | The game files can be stored compressed with no loss: about 7.8 GB, down from about 15 GB. Loading is slower than with a plain copy. |

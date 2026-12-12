@@ -2476,6 +2476,35 @@ static void mesh_retire_drain(void)
 	g_nmesh_retire[prev] = 0;
 	g_mesh_retire_cur = prev;
 }
+
+#ifdef __vita__
+/*
+ * Frees the GPU copy of meshes not drawn for a while. A slot is only
+ * reused when the game loads something at the same address, and the Vita
+ * has no memory to spare for the rest. The slot keeps its resource, so
+ * lookups that probe past it still work.
+ */
+static void mesh_sweep(void)
+{
+	enum { STEP = 64, UNUSED_FRAMES = 1800 };
+	static uint32_t at;
+
+	for (uint32_t k = 0; k < STEP; ++k, at = (at + 1) % MESH_SLOTS) {
+		struct Mesh *m = &g_meshes[at];
+
+		if (!m->vb || g_frame_no - m->used_frame < UNUSED_FRAMES)
+			continue;
+		mesh_retire_buf(m->vb);
+		mesh_retire_buf(m->uv);
+		free(m->ops);
+		m->vb = m->uv = NULL;
+		m->ops = NULL;
+		m->nops = m->n = m->vbuf = m->cmd = 0;
+		m->plan_ok = 0;
+	}
+}
+#endif
+
 static int
 	g_chars_only; /* FFXI_SCENE_CHARS=1: the characters only (chars_flush) */
 static uint32_t
@@ -3975,6 +4004,9 @@ static void chars_only_frame(void)
 	chars_reset();
 	chars_shadow_reset();
 	mesh_retire_drain();
+#ifdef __vita__
+	mesh_sweep();
+#endif
 #if defined(FFXI_SCENE_CHAR_DRAW) && defined(FFXI_SCENE_CHAR_DRAW_END)
 	/*
 	 * The game's own character draws (meshes left to it) don't end the
@@ -4109,10 +4141,11 @@ void scene_setup(void)
 		g_scratch = gheap_alloc(0x200, 1);
 #if defined(__vita__)
 		/*
-		 * The GXM back end draws no scene batches, so nothing is ever
-		 * flushed. Left unset, the D3D worker may run.
+		 * The GXM back end draws no zone batches, so only the
+		 * characters' are ever flushed. Left unset, the D3D worker
+		 * may run.
 		 */
-		if (gfx_world_supported())
+		if (gfx_world_supported() || g_chars_only)
 #endif
 			d3d8_set_world_flush(world_flush);
 #ifdef HAVE_CHARS
