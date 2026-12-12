@@ -76,7 +76,9 @@ PORTABLE_PS2_WRAPS = frozenset({
     'dispobj_cap', 'dispobj_del', 'dispobj_new', 'dispobj_ondraw',
     'dispobj_origin', 'dispobj_put', 'fx_density',
 })
-PORTABLE_PS2_HOOKS = frozenset({'chars_cap', 'magic_skip', 'ps2_frame'})
+PORTABLE_PS2_HOOKS = frozenset({
+    'chars_cap', 'data_heap', 'magic_skip', 'ps2_frame',
+})
 PORTABLE_PS2_ADDRS = frozenset({
     'actor_list', 'actor_table', 'chars_drawn', 'dispbuff', 'fx_full',
     'pose_hidden_ret', 'ref_player', 'ref_target',

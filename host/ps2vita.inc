@@ -6,6 +6,7 @@
  *   ps2eng.inc  hidden actors keep their last pose, and effects thin out
  *               as frames get long (FFXI_PS2_ENGINE=0 turns these off)
  *   dispobj.inc only the nearest actors get an object (FFXI_DISPOBJ=0 off)
+ *   data_heap   the game's pool 58 MB, not 90 (FFXI_POOL_DATA_MB)
  * The Wii's pager and heap rules (ps2limits.inc) are not used. The budget
  * for effects and the gate on file opens need what only the Wii has.
  * vita_ps2_setup() sets it all up from main().
@@ -53,6 +54,51 @@ static void setup_chars_cap(void)
 }
 #endif
 
+/*
+ * data_heap: hooked where the game has chosen its pool's size. The pool is
+ * one block of real memory here, whatever the game uses of it. Its Data
+ * heap becomes FFXI_POOL_DATA_MB (32; 0 leaves the game's 64) and the other
+ * four heaps stay as they are. The Wii runs 28 MB with the same caps. A
+ * heap too small for what one scene refers to makes the game load again
+ * and wait for ever.
+ */
+#if defined(FFXI_HOOK_DATA_HEAP)
+extern GuestFn rt_hook_data_heap;
+static uint32_t g_data_heap; /* bytes */
+
+static void data_heap(Guest *g)
+{
+	uint32_t was = g->edi;
+
+	g->edi = g_data_heap;
+	g->ecx = g_data_heap + 0x1A02000u;
+	fprintf(stderr,
+		"[ps2] the Data heap: %.2f MB in place of the game's %.2f (the pool %.2f MB in place of %.2f)\n",
+		g_data_heap / 1048576.0, was / 1048576.0,
+		(g_data_heap + 0x1A02000u) / 1048576.0,
+		(was + 0x1A02000u) / 1048576.0);
+}
+
+static void setup_data_heap(void)
+{
+	const char *e = getenv("FFXI_POOL_DATA_MB");
+	double mb = e && *e ? atof(e) : xi_ps2_limits() ? 32.0 : 0.0;
+
+	if (mb <= 0)
+		return;
+	mb = mb < 4 ? 4 : mb > 256 ? 256 : mb;
+	g_data_heap = ((uint32_t)(mb * 1048576.0) + 0x8000u) & ~0xFFFFu;
+	rt_hook_data_heap = data_heap;
+}
+#else
+static void setup_data_heap(void)
+{
+	fprintf(stderr,
+		"[ps2] build %s has no data_heap hook: the pool is the game's size\n",
+		FFXI_BUILD);
+}
+#endif
+
 #include "resfree.inc"
 
 #include "ps2eng.inc"
@@ -67,6 +113,7 @@ static void vita_ps2_setup(void)
 		setenv("FFXI_PS2_POSENEAR", "0", 0);
 		setenv("FFXI_DISPOBJ", "1", 0);
 	}
+	setup_data_heap();
 	setup_chars_cap();
 	setup_ps2_engine();
 	dispobj_setup();
