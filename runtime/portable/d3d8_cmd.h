@@ -332,6 +332,7 @@ static void *d3dw_rec(uint32_t op, uint32_t bytes)
 	D3DW_AT("worker record: room");
 	D3dwBatch *b = g_w.cur;
 	size_t size = D3DW_ALIGN16(sizeof(D3dwRec) + bytes);
+
 	if (!b->p || !b->cap || b->n > b->cap) {
 		/*
 		 * Seen on the Vita: the first batch came back from
