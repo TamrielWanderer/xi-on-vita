@@ -108,6 +108,7 @@ static D3dwBatch *d3dw_batch_get(void)
 		b->n = 0, b->recs = 0;
 		return b;
 	}
+	D3DW_AT("worker record: new batch");
 	D3dwBatch *b = (D3dwBatch *)calloc(1, sizeof *b);
 	if (b) {
 		b->cap = D3DW_FLUSH_BYTES * 2;
@@ -197,6 +198,8 @@ static void d3dw_start(int can)
 	if (g_w.mode >= 0)
 		return;
 	const char *e = getenv("FFXI_D3D_WORKER");
+
+	D3DW_AT("worker start: mode");
 	g_w.mode = !e || !*e || *e == '0' ? 0 : !strcmp(e, "inline") ? 1 : 2;
 	g_w.front_tid = plat_thread_id();
 	if (g_w.mode && !can) {
@@ -205,6 +208,7 @@ static void d3dw_start(int can)
 		g_w.mode = 0;
 	}
 	if (g_w.mode) {
+		D3DW_AT("worker start: guest ring");
 		g_w.gbase = gheap_alloc(D3DW_GUEST, 0);
 		uint32_t sc = gheap_alloc(4096 + 64, 0);
 		g_w.scratch = sc ? sc + 16 :
@@ -219,6 +223,8 @@ static void d3dw_start(int can)
 		/* a core of its own (the Switch: core 2 - core 0 is the game's, core 1 the render thread's, and a thread there
          * runs until it waits, so one sharing the render thread's core took turns with it); FFXI_D3D_WORKER_CORE */
 		const char *ce = getenv("FFXI_D3D_WORKER_CORE");
+
+		D3DW_AT("worker start: thread");
 		if (plat_thread_start_core(d3dw_worker, NULL,
 					   ce && *ce ? atoi(ce) : 2)) {
 			/*
@@ -226,6 +232,7 @@ static void d3dw_start(int can)
 			 * textures, which are guest heap blocks, while the
 			 * game's thread runs.
 			 */
+			D3DW_AT("worker start: thread made");
 			g_w.threaded = 1,
 			rt_set_log_lock(d3dw_log_lock, d3dw_log_unlock);
 			gheap_threaded();
@@ -235,12 +242,14 @@ static void d3dw_start(int can)
 			g_w.mode = 1;
 		}
 	}
+	D3DW_AT("worker start: log line");
 	fprintf(stderr, "[d3d8] the D3D calls %s\n",
 		g_w.mode == 2 ?
 			"run on a worker thread (FFXI_D3D_WORKER=1)" :
 		g_w.mode == 1 ?
 			"are recorded and run at once (FFXI_D3D_WORKER=inline)" :
 			"run as they always have");
+	D3DW_AT("worker start: done");
 }
 
 #ifdef __vita__
@@ -310,8 +319,10 @@ static void *d3dw_rec(uint32_t op, uint32_t bytes)
 			op);
 		abort();
 	}
+	D3DW_AT("worker record: batch");
 	if (!g_w.cur)
 		g_w.cur = d3dw_batch_get();
+	D3DW_AT("worker record: room");
 	D3dwBatch *b = g_w.cur;
 	size_t size = D3DW_ALIGN16(sizeof(D3dwRec) + bytes);
 	if (b->n + size > b->cap) {
@@ -332,6 +343,7 @@ static void *d3dw_rec(uint32_t op, uint32_t bytes)
 	b->n += size;
 	b->recs++;
 	g_w.recs++, g_w.bytes += size;
+	D3DW_AT("worker record: body");
 	return r + 1;
 }
 
@@ -342,6 +354,8 @@ static void *d3dw_rec(uint32_t op, uint32_t bytes)
 static void d3dw_done(void)
 {
 	D3dwBatch *b = g_w.cur;
+
+	D3DW_AT("worker record: done");
 	if (g_w.gend_pending)
 		((D3dwRec *)(b->p + g_w.last))->gend = g_w.gend_pending,
 				    g_w.gend_pending = 0;

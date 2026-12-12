@@ -11488,6 +11488,7 @@ static int defer_on(void)
 		/* (the scene renderer's flush reads the game's memory where it draws: with the worker, it is sent from the game's
          * thread instead, where there is a front flush - and the worker's draws then send none) */
 		d3dw_start(!g_world_flush || g_front_flush);
+		D3DW_AT("worker start: hook");
 		if (g_w.threaded && g_front_flush)
 			g_world_flush = NULL;
 #if defined(GFX_QUEUE)
@@ -11560,6 +11561,7 @@ static void defer(Guest *g, Shim fn, uint32_t nwords, const uint32_t *barg,
 		g_fprobe_sky = 1;
 	/* the scene renderer's batch before the work after it (WORLD_FLUSH's calls; a character's draw isn't: world_site on
      * the game's own stack) */
+	D3DW_AT("worker call: front flush");
 	if (g_front_pending) {
 		int draw = fn == IDirect3DDevice8_DrawPrimitive ||
 			   fn == IDirect3DDevice8_DrawIndexedPrimitive ||
@@ -11572,6 +11574,7 @@ static void defer(Guest *g, Shim fn, uint32_t nwords, const uint32_t *barg,
 		    fn == Surface_LockRect || fn == Texture_LockRect)
 			FRONT_FLUSH();
 	}
+	D3DW_AT("worker call: same check");
 	if (front_same(fn, g)) {
 		g->eax = D3D_OK;
 		g->esp += 4u + 4u * nwords;
@@ -11604,6 +11607,7 @@ static void defer(Guest *g, Shim fn, uint32_t nwords, const uint32_t *barg,
 					at += (uint32_t)D3DW_ALIGN16(bbytes[i]);
 			}
 		d3dw_done();
+		D3DW_AT("worker call: returned");
 		g->eax = D3D_OK;
 		g->esp += 4u + 4u * nwords;
 		return;
