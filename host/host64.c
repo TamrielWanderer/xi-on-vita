@@ -250,7 +250,8 @@ extern const RtModule rt_module_ffxi; /* recomp.py --module ffxi */
 
 #if defined(FFXI_WRAP_PROBE_TEST) && !defined(FFXI_ANDROID_VULKAN)
 /*
- * FFXiMain 2025-11-12's occlusion test of a screen rectangle (0x1006c110).
+ * FFXiMain's occlusion test of a screen rectangle (0x1006c110 in 2025-11-12,
+ * 0x1006c300 in 2026-11-02).
  * Its eighth argument is 0 for the sun flare's test, at the sky's depth
  * (d3d8_probe_test). FFXI_PROBE_DRAW=1 leaves it as the game draws it.
  */
@@ -270,8 +271,9 @@ static void probe_hooks_init(void)
 		0x7c, 0x24, 0x2c, 0x89, 0x4c, 0x24, 0x14, 0xd9
 	}; /* its first bytes */
 	const char *keep = getenv("FFXI_PROBE_DRAW");
-	int ok = FFXI_WRAP_PROBE_TEST == 0x1006c110u && !rt_wrap_probe_test &&
-		 !(keep && keep[0] == '1');
+	int ok = (FFXI_WRAP_PROBE_TEST == 0x1006c110u ||
+		  FFXI_WRAP_PROBE_TEST == 0x1006c300u) &&
+		 !rt_wrap_probe_test && !(keep && keep[0] == '1');
 	for (int i = 0; ok && i < 16; ++i)
 		ok = rd8(FFXI_WRAP_PROBE_TEST + RD + i) == entry[i];
 	if (ok)
