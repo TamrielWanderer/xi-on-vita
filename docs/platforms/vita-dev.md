@@ -56,7 +56,7 @@ python3 tools/build_vita.py gen               # compiles it, prints its size
 ## A smaller copy of the game
 
 The game is about 15 GB. `setup --compress` writes the DATs and sound
-compressed, about 8.5 GB, with nothing left out:
+compressed, about 7.8 GB, with nothing left out:
 
 ```bash
 python3 tools/build_vita.py setup --dir <ux0 root> --game "<game folder>" --compress --verify
@@ -76,13 +76,14 @@ python3 tools/build_vita.py setup --dir <ux0 root> --game "<game folder>" --comp
 - Linux, macOS, Android and iOS builds read a compressed copy too. The
   Windows, Switch, Wii and web builds do not.
 
-Not run on a console yet.
+The console runs from a compressed copy. Loading is slower than from a
+plain one.
 
 ## Characters on the GPU
 
 `FFXI_SCENE_CHARS=1` in `run.args` moves character skinning from the
-game's thread to the GPU, as on the Switch. It is off by default until it
-has run on a console.
+game's thread to the GPU, as on the Switch. It is off by default. It
+draws correctly on the console.
 
 - `host/scene.c` takes each mesh draw. The mesh's vertices go to the GPU
   once, with both bones of every vertex.
@@ -108,6 +109,54 @@ were left to the game.
 
 `python3 tools/build_posix.py gxmcharstest` checks the uniform packing on
 a PC against the Switch shader's arithmetic. It cannot compile the Cg.
+
+## The PS2 client's limits
+
+The game's own thread is the Vita's limit. `host/ps2vita.inc` cuts its
+work in crowds. `FFXI_PS2=0` turns all of it off.
+
+| Setting | What |
+| --- | --- |
+| `FFXI_VITA_CHARS` | characters drawn at most, default 15. `0` leaves the game's own cap |
+| `FFXI_DISPOBJ=0` | every actor gets an object, not only the nearest |
+| `FFXI_PS2_ENGINE=0` | hidden actors are posed and effects are not thinned |
+| `FFXI_POOL_DATA_MB` | the size of the game's data pool |
+
+The hooks need a new translation. On the console the typical frame rate
+in the world went from about 11 to 14 fps.
+
+## Memory
+
+- A new thread's stack may use the headroom kept free for stacks. Each
+  later thread commits 1 MB of stack.
+- The C heap is 40 MB. The game's 218 MB startup pool is refused, and
+  its data pool is smaller (`FFXI_POOL_DATA_MB`).
+- The guest window is backed in 256 KB units. A unit holds all its
+  memory while one page is in use. With 1 MB units about 51 MB was lost
+  that way. It is now 10 to 20 MB. `FFXI_VITA_UNIT_KB` sets the size, a
+  power of two from 64 to 1024.
+
+Changing zones no longer runs out of memory.
+
+## The D3D worker
+
+`FFXI_D3D_WORKER=1` in `run.args` records the game's Direct3D calls and
+runs them on a second thread. It runs on the console: the median went
+from 16 to 19 fps, with stretches at 26 to 27.
+
+The first batch is made before the thread starts, to guard against a
+race at startup. That build (2db8888) has not run on a console.
+
+## Occlusion
+
+The game's occlusion test is answered without drawing. This removed the
+slowdown on the airship. It needs a new translation.
+
+## Packaging
+
+`vita-elf-create` stops with an overlap error when the code ends within
+a few KB of the module data's page. `build_vita.py` then links again
+with 16 KB of padding.
 
 ## Build settings
 
