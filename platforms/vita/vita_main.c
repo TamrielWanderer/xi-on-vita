@@ -466,6 +466,8 @@ int main(int argc, char **argv)
 	/* Character skinning on NEON (runtime/portable/geometry). */
 	setenv("FFXI_NATIVE_GEOMETRY", "1", 0);
 	setenv("FFXI_VITA_SAMPLE", "1", 0);
+	/* Memory and progress every 10 seconds; the sampler logs with it. */
+	setenv("FFXI_VITA_MEMLOG", "1", 0);
 	args[n] = NULL;
 
 	fprintf(stderr, "[vita] host64 with %d arguments:", n - 1);
