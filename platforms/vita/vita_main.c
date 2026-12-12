@@ -47,7 +47,11 @@ int main(int argc, char **argv);
  * The C heap: the host, SDL, mbedtls and the renderer. The game's own
  * memory is not in it (plat_vita.c).
  */
-unsigned int _newlib_heap_size_user = 64 * MB;
+/*
+ * The C heap is taken whole at start and is lost to the guest. The most
+ * seen in use is 25 MB.
+ */
+unsigned int _newlib_heap_size_user = 40 * MB;
 unsigned int sceUserMainThreadStackSize = 2 * MB;
 
 /*
