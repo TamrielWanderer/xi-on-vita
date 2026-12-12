@@ -23,9 +23,10 @@
  *  - Every draw is indexed. Draws without indices get a run of them.
  *
  * Not done yet: vs.1.x and ps.1.x shaders, scene effects, the scene
- * renderer, mipmaps of textures that are not a power of two, border
- * colors, render targets on cube faces or mip levels, copies between
- * compressed textures, a per-pixel scissor.
+ * renderer's zone and its characters' environment maps, mipmaps of
+ * textures that are not a power of two, border colors, render targets on
+ * cube faces or mip levels, copies between compressed textures, a
+ * per-pixel scissor.
  */
 #include <stddef.h>
 #include <stdio.h>
@@ -43,6 +44,7 @@
 #include "../gfx.h"
 #include "../plat.h"
 #include "gfx_cg.h"
+#include "gfx_gxm_chars.h"
 #include "runtime.h"
 
 #define DISPLAY_W 960u
@@ -96,6 +98,8 @@ struct prof {
 		uint32_t scenes, draws;
 	} by[6];
 	int cur;
+	/* gfx_chars_draw: items in, draws out, uniform sets and their bytes. */
+	uint64_t ch_items, ch_draws, ch_sets, ch_bytes, ch_ns;
 };
 static struct prof g_prof;
 static int g_stats; /* FFXI_GXM_STATS or FFXI_PROFILE: the frame log */
@@ -156,6 +160,12 @@ static void prof_frame(uint64_t present_start)
 		    o ? line : " no scenes;", (double)g_prof.scene_ns * ms,
 		    (double)g_prof.finishes / f, (double)g_prof.finish_ns * ms);
 	}
+	if (g_prof.ch_items)
+		LOG("  characters per frame: %.0f items, %.0f draws, %.0f uniform sets of %.0f KB, %.2f ms\n",
+		    (double)g_prof.ch_items / f, (double)g_prof.ch_draws / f,
+		    (double)g_prof.ch_sets / f,
+		    (double)g_prof.ch_bytes / f / 1024.0,
+		    (double)g_prof.ch_ns * ms);
 	memset(&g_prof, 0, sizeof(g_prof));
 	g_prof.since_ns = now;
 }
@@ -2067,6 +2077,291 @@ void gfx_draw(const GfxDraw *d)
 		g_prof.draw_ns += gfx_now_ns() - t0;
 }
 
+/* --- characters (host/scene.c, FFXI_SCENE_CHARS=1) --- */
+/*
+ * The GPU skins each mesh from the game's bone palette, so the game's
+ * thread does not. One pair of programs draws every character
+ * (gfx_gxm_chars.h): two bones a vertex, the actor's four lights per
+ * vertex, the game's two texture stages, its alpha test and fog. No
+ * blending and no culling, depth test and write.
+ *
+ * A draw's state and its skeleton go in the vertex program's default
+ * uniform buffer. It is filled again only when the state, the skeleton or
+ * the mirror flag changes. Environment-mapped meshes stay the game's.
+ */
+struct chars {
+	int state; /* 0 not made, 1 ready, -1 failed */
+	struct shader *vs, *fs;
+	SceGxmVertexProgram *vp[2]; /* 16-bit and 32-bit indices */
+	const SceGxmProgramParameter *u_c, *u_f;
+	uint32_t bones_at, bones_n; /* the palette now in u */
+	float u[GXM_CH_FLOATS];
+};
+static struct chars g_ch;
+
+static SceGxmVertexProgram *chars_vprog(int wide)
+{
+	static const struct {
+		const char *name;
+		uint8_t stream, offset, format, count;
+	} el[] = {
+		{ "a_pa", 0, offsetof(GfxCharVertex, a),
+		  SCE_GXM_ATTRIBUTE_FORMAT_F32, 4 },
+		{ "a_pb", 0, offsetof(GfxCharVertex, b),
+		  SCE_GXM_ATTRIBUTE_FORMAT_F32, 4 },
+		{ "a_na", 0, offsetof(GfxCharVertex, na),
+		  SCE_GXM_ATTRIBUTE_FORMAT_F32, 3 },
+		{ "a_nb", 0, offsetof(GfxCharVertex, nb),
+		  SCE_GXM_ATTRIBUTE_FORMAT_F32, 3 },
+		{ "a_bone", 0, offsetof(GfxCharVertex, bones),
+		  SCE_GXM_ATTRIBUTE_FORMAT_U8, 4 },
+		{ "a_mir", 0, offsetof(GfxCharVertex, mirror),
+		  SCE_GXM_ATTRIBUTE_FORMAT_U8, 1 },
+		{ "a_uv", 1, 0, SCE_GXM_ATTRIBUTE_FORMAT_F32, 2 },
+	};
+	SceGxmVertexAttribute attr[7];
+	SceGxmVertexStream stream[2];
+	SceGxmVertexProgram *vp = NULL;
+	uint16_t source = wide ? SCE_GXM_INDEX_SOURCE_INDEX_32BIT :
+				 SCE_GXM_INDEX_SOURCE_INDEX_16BIT;
+	int err;
+
+	for (int i = 0; i < 7; ++i) {
+		const SceGxmProgramParameter *p =
+			sceGxmProgramFindParameterByName(g_ch.vs->gxp,
+							 el[i].name);
+
+		if (!p) {
+			LOG("characters: the vertex program has no %s\n",
+			    el[i].name);
+			return NULL;
+		}
+		attr[i].streamIndex = el[i].stream;
+		attr[i].offset = el[i].offset;
+		attr[i].format = el[i].format;
+		attr[i].componentCount = el[i].count;
+		attr[i].regIndex =
+			(uint16_t)sceGxmProgramParameterGetResourceIndex(p);
+	}
+	stream[0].stride = sizeof(GfxCharVertex);
+	stream[0].indexSource = source;
+	stream[1].stride = 8;
+	stream[1].indexSource = source;
+	err = sceGxmShaderPatcherCreateVertexProgram(g_patcher, g_ch.vs->id,
+						     attr, 7, stream, 2, &vp);
+	if (err < 0) {
+		LOG("characters: sceGxmShaderPatcherCreateVertexProgram: 0x%x\n",
+		    (unsigned int)err);
+		return NULL;
+	}
+	return vp;
+}
+
+/* Compiles the programs at the first batch, or reads them from the card. */
+static int chars_ready(void)
+{
+	if (g_ch.state)
+		return g_ch.state > 0;
+	g_ch.state = -1;
+	g_ch.vs = shader_make(GXM_CHARS_VS, 0);
+	g_ch.fs = shader_make(GXM_CHARS_FS, 1);
+	if (g_ch.vs && g_ch.fs) {
+		g_ch.u_c =
+			sceGxmProgramFindParameterByName(g_ch.vs->gxp, "u_c");
+		g_ch.u_f =
+			sceGxmProgramFindParameterByName(g_ch.fs->gxp, "u_f");
+		g_ch.vp[0] = chars_vprog(0);
+		g_ch.vp[1] = chars_vprog(1);
+	}
+	if (g_ch.u_c && g_ch.u_f && g_ch.vp[0] && g_ch.vp[1] &&
+	    g_ch.fs->unit[0] >= 0 &&
+	    sceGxmProgramParameterGetArraySize(g_ch.u_c) * 4 == GXM_CH_FLOATS) {
+		g_ch.state = 1;
+		LOG("characters: programs ready, the GPU skins them\n");
+	} else {
+		g_failures++;
+		LOG("characters: the programs failed, so characters are not drawn. Take FFXI_SCENE_CHARS=1 out of run.args.\n");
+	}
+	return g_ch.state > 0;
+}
+
+/*
+ * How many bones item i's skeleton has. Palettes follow each other in the
+ * frame in item order, so the next one starts where this one ends.
+ */
+static uint32_t chars_bone_count(const GfxCharFrame *f, uint32_t i)
+{
+	uint32_t at = f->item[i].palette, n = f->nbones - at;
+
+	for (uint32_t k = i + 1; k < f->nitem; ++k)
+		if (f->item[k].palette != at) {
+			if (f->item[k].palette > at &&
+			    f->item[k].palette - at < n)
+				n = f->item[k].palette - at;
+			break;
+		}
+	return n < GXM_CH_BONES ? n : GXM_CH_BONES;
+}
+
+/* Fills both programs' uniforms for the draws that follow. */
+static int chars_uniforms(const GfxCharFrame *f, const GfxCharItem *it,
+			  uint32_t nbones, int mirrored)
+{
+	const GfxCharState *s = &f->state[it->state];
+	uint32_t count = (GXM_CH_HEAD + 3 * nbones) * 4;
+	float uf[12];
+	void *vbuf = NULL, *fbuf = NULL;
+
+	if (sceGxmReserveVertexDefaultUniformBuffer(g_ctx, &vbuf) < 0 ||
+	    sceGxmReserveFragmentDefaultUniformBuffer(g_ctx, &fbuf) < 0 ||
+	    !vbuf || !fbuf)
+		return 0;
+	gxm_ch_head(g_ch.u, s, f->pixel, mirrored);
+	if (g_ch.bones_at != it->palette || g_ch.bones_n < nbones) {
+		gxm_ch_bones(g_ch.u, f->palette + 16u * it->palette, nbones);
+		g_ch.bones_at = it->palette;
+		g_ch.bones_n = nbones;
+	}
+	sceGxmSetUniformDataF(vbuf, g_ch.u_c, 0, count, g_ch.u);
+	gxm_ch_frag(uf, s, f->alpha_ref);
+	sceGxmSetUniformDataF(fbuf, g_ch.u_f, 0, 12, uf);
+	g_prof.ch_sets++;
+	g_prof.ch_bytes += count * 4 + sizeof(uf);
+	return 1;
+}
+
+static int chars_drawable(const GfxCharItem *it)
+{
+	uint32_t n = index_count(it->prim, it->count);
+
+	return n && it->vb && it->vb->mem && it->uv && it->uv->mem && it->ib &&
+	       it->ib->mem && it->tex && it->tex->mem &&
+	       it->tex->type == GFX_TEX_2D && it->tex->use != GFX_USE_DEPTH &&
+	       (it->index_size == 2 || it->index_size == 4) &&
+	       (uint64_t)(it->first + n) * it->index_size <= it->ib->size;
+}
+
+static void chars_item(const GfxCharItem *it)
+{
+	int err;
+
+	bind_texture(g_ch.fs->unit[0], it->tex == g_color ? g_white : it->tex,
+		     &it->samp);
+	sceGxmSetVertexStream(g_ctx, 0, it->vb->mem);
+	sceGxmSetVertexStream(g_ctx, 1, it->uv->mem);
+	it->vb->used_frame = it->uv->used_frame = it->ib->used_frame =
+		g_frame + 1;
+	err = sceGxmDraw(g_ctx,
+			 it->prim == GFX_TRIANGLESTRIP ?
+				 SCE_GXM_PRIMITIVE_TRIANGLE_STRIP :
+				 SCE_GXM_PRIMITIVE_TRIANGLES,
+			 it->index_size == 4 ? SCE_GXM_INDEX_FORMAT_U32 :
+					       SCE_GXM_INDEX_FORMAT_U16,
+			 it->ib->mem + (size_t)it->first * it->index_size,
+			 index_count(it->prim, it->count));
+	if (err < 0) {
+		EARLY(8, "characters: sceGxmDraw: 0x%x\n", (unsigned int)err);
+		g_failures++;
+	}
+	g_prof.ch_draws++;
+}
+
+/* Items i up to j share a state, a skeleton and an index width. */
+static int chars_run(const GfxCharFrame *f, uint32_t i, uint32_t j)
+{
+	uint32_t nbones = chars_bone_count(f, i);
+
+	/* The plain copies, then the mirrored ones: two uniform sets. */
+	for (int mirrored = 0; mirrored < 2; ++mirrored) {
+		int set = 0;
+
+		for (uint32_t k = i; k < j; ++k) {
+			const GfxCharItem *it = &f->item[k];
+
+			if ((it->mirror != 0) != mirrored ||
+			    !chars_drawable(it))
+				continue;
+			if (!set && !chars_uniforms(f, it, nbones, mirrored))
+				return 0;
+			set = 1;
+			chars_item(it);
+		}
+	}
+	return 1;
+}
+
+int gfx_chars_draw(const GfxCharFrame *f)
+{
+	SceGxmFragmentProgram *fp;
+	GfxDepthKey dk;
+	uint64_t t0;
+	uint32_t clip[4], drawn0 = (uint32_t)g_prof.ch_draws;
+	float zmin, zmax;
+	int wide = -1;
+
+	if (!g_ready || !f->nitem || !f->nbones || f->mask)
+		return 0;
+	t0 = gfx_now_ns();
+	if (!chars_ready() || !scene_begin())
+		return 0;
+	fp = fprog_get(g_ch.fs, g_ch.vs, NULL, g_color->x8);
+	if (!fp)
+		return 0;
+	sceGxmSetFragmentProgram(g_ctx, fp);
+
+	memset(&dk, 0, sizeof(dk));
+	if (g_scene_ds) {
+		dk.zenable = dk.zwrite = 1;
+		dk.zfunc = 4; /* D3DCMP_LESSEQUAL */
+	}
+	set_depth(&dk, 0);
+	set_raster(1, 3, 0);
+	memcpy(&zmin, &f->vp[4], 4);
+	memcpy(&zmax, &f->vp[5], 4);
+	clip[0] = clip[1] = 0;
+	clip[2] = g_color->w;
+	clip[3] = g_color->h;
+	set_viewport((float)f->vp[0], (float)f->vp[1], (float)f->vp[2],
+		     (float)f->vp[3], zmin, zmax, clip);
+	g_b.valid = 1;
+
+	g_ch.bones_at = ~0u;
+	for (uint32_t i = 0, j; i < f->nitem; i = j) {
+		const GfxCharItem *it = &f->item[i];
+		int w = it->index_size == 4;
+
+		for (j = i + 1; j < f->nitem; ++j)
+			if (f->item[j].state != it->state ||
+			    f->item[j].palette != it->palette ||
+			    (f->item[j].index_size == 4) != w)
+				break;
+		if (it->state >= f->nstate || it->palette >= f->nbones)
+			continue;
+		/* Uniforms are reserved for the program that is set. */
+		if (w != wide) {
+			sceGxmSetVertexProgram(g_ctx, g_ch.vp[w]);
+			wide = w;
+		}
+		if (!chars_run(f, i, j)) {
+			EARLY(4,
+			      "characters: no room for uniforms, %u of %u items left out\n",
+			      (unsigned int)(f->nitem - i),
+			      (unsigned int)f->nitem);
+			g_failures++;
+			break;
+		}
+	}
+	g_prof.ch_items += f->nitem;
+	g_prof.ch_ns += gfx_now_ns() - t0;
+	return (uint32_t)g_prof.ch_draws != drawn0;
+}
+
+/* The game draws environment-mapped meshes itself. */
+int gfx_chars_env(void)
+{
+	return 0;
+}
+
 /* --- clears --- */
 /* A quad per rectangle, writing what flags say. */
 static void clear_drawn(const int32_t *r, uint32_t n, uint32_t flags,
@@ -2540,17 +2835,6 @@ void gfx_gi_zone(const GfxGiZone *z)
 void gfx_gi_frame(const GfxGiFrame *f)
 {
 	(void)f;
-}
-
-int gfx_chars_draw(const GfxCharFrame *f)
-{
-	(void)f;
-	return 0;
-}
-
-int gfx_chars_env(void)
-{
-	return 0;
 }
 
 void gfx_lamps(const GfxWorldLight *l, uint32_t n)

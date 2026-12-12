@@ -78,6 +78,37 @@ python3 tools/build_vita.py setup --dir <ux0 root> --game "<game folder>" --comp
 
 Not run on a console yet.
 
+## Characters on the GPU
+
+`FFXI_SCENE_CHARS=1` in `run.args` moves character skinning from the
+game's thread to the GPU, as on the Switch. It is off by default until it
+has run on a console.
+
+- `host/scene.c` takes each mesh draw. The mesh's vertices go to the GPU
+  once, with both bones of every vertex.
+- `gfx_chars_draw` in `gfx_gxm.c` draws them with one pair of programs
+  (`gfx_gxm_chars.h`). A draw's state and its skeleton, up to 128 bones,
+  are the vertex program's uniforms.
+- The game still draws environment-mapped armour, fading characters and
+  the shine pass, skinned on NEON as before.
+- A mesh not drawn for 1,800 frames loses its GPU copy.
+
+In `host64.log`:
+
+| Line | Meaning |
+| --- | --- |
+| `[recomp] scene: the characters drawn by the scene renderer` | The lever was read. |
+| `[gxm] characters: programs ready, the GPU skins them` | Both programs compiled. The first run takes about a second for it. |
+| `[gxm]   characters per frame: ...` | Items, draws, uniform sets and time, every two seconds. |
+| `[gxm] characters: the programs failed` | Nothing is drawn. The compiler's errors are above it. |
+| `[gxm] characters: no room for uniforms` | The 4 MB vertex ring filled. Some characters are missing that frame. |
+
+`FFXI_SCENELOG=1` adds how many mesh draws were taken and why the rest
+were left to the game.
+
+`python3 tools/build_posix.py gxmcharstest` checks the uniform packing on
+a PC against the Switch shader's arithmetic. It cannot compile the Cg.
+
 ## Build settings
 
 | Setting | What |
