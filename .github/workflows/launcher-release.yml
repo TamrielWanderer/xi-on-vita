@@ -306,17 +306,29 @@ jobs:
           echo "XI_PROVIDER=$RUNNER_TEMP/provider" >> "$GITHUB_ENV"
       # LLVM, CPython and capstone for iOS take about an hour: kept between runs
       - name: The game toolchain's dependencies
-        uses: actions/cache@v4
+        id: deps
+        uses: actions/cache/restore@v4
         with:
           path: .toolchains
           key: ios-deps-${{ hashFiles('tools/build_ios_deps.sh', 'tools/paths.py') }}
       - name: Build them
+        if: steps.deps.outputs.cache-hit != 'true'
         working-directory: ${{ github.workspace }}
         run: tools/build_ios_deps.sh
+      # saved here, so a later failure does not lose the hour
+      - name: Keep them
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .toolchains
+          key: ios-deps-${{ hashFiles('tools/build_ios_deps.sh', 'tools/paths.py') }}
+      - name: The translator's Python packages
+        run: python3 -m pip install --break-system-packages pefile capstone
       - name: Build the app
         env:
           XI_ROOT: ${{ github.workspace }}
           PYTHON: python3
+          XI_IOS_ARGS: --no-game
         run: |
           scripts/ios-build.sh ipa
           mkdir -p dist

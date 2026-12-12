@@ -60,9 +60,9 @@ def stub_build():
     return buildinfo.current()
 
 
-def stub_generate():
+def stub_generate(parts=('android-all', 'ffxi')):
     """Stands in for the translation: the two includes every translated file has, so the kit finds its headers."""
-    for part in ('android-all', 'ffxi'):
+    for part in parts:
         folder = ROOT / 'generated' / part
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'funcs.h').write_text('#pragma once\n#include "guest.h"\n')
