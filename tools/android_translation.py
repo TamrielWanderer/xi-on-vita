@@ -11,6 +11,7 @@ addresses checked here are metadata; no game code is embedded in this tool or th
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -54,6 +55,7 @@ def stub_build():
     The Android wraps are left to the phone's own translation.
     """
     label = list(buildinfo.known())[-1]
+    os.makedirs(os.path.dirname(buildinfo.CHOSEN), exist_ok=True)
     buildinfo.record(label, '')
     return buildinfo.current()
 
