@@ -5826,6 +5826,69 @@ int xi_config_lever(int id, int v)
 	return 0;
 }
 #endif
+
+#ifdef __vita__
+/*
+ * The Vita holds the game's own Config at its lowest. The game keeps these
+ * in the character's files, so a fresh memory card brings the defaults back.
+ *   58 = 1    shadows off
+ *   60 = 25   characters drawn, the fewest
+ *   63 = 1    footstep effects off
+ *   200 = 0   the blur effect off (a full-screen pass)
+ * A value changed in the Config menu goes back within a second.
+ * FFXI_VITA_CONFIG_<id>=<v> holds another value, FFXI_VITA_CONFIG_<id>=-
+ * lets one go, and FFXI_VITA_CONFIG=0 lets all go.
+ */
+static void vita_config_hold(void)
+{
+	enum { HELD = 4 };
+	static struct {
+		short id, want;
+	} held[HELD] = { { 58, 1 }, { 60, 25 }, { 63, 1 }, { 200, 0 } };
+	static int ready;
+	int chars;
+
+	if (!ready) {
+		const char *all = getenv("FFXI_VITA_CONFIG");
+
+		ready = 1;
+		for (int i = 0; i < HELD; ++i) {
+			char name[32];
+			const char *v;
+
+			snprintf(name, sizeof(name), "FFXI_VITA_CONFIG_%d",
+				 held[i].id);
+			v = getenv(name);
+			if (all && !strcmp(all, "0"))
+				held[i].want = -1;
+			if (v)
+				held[i].want =
+					(short)(*v && *v != '-' ? atoi(v) : -1);
+		}
+	}
+	/* The game has its Config once setting 60 is in its range. */
+	chars = (int)guest_call(CONFIG_GET, 1, (uint32_t[]){ 60 });
+	if (chars < 25 || chars > 51)
+		return;
+	for (int i = 0; i < HELD; ++i) {
+		uint32_t id = (uint32_t)held[i].id;
+		int want = held[i].want, cur, got;
+
+		if (want < 0)
+			continue;
+		cur = (int)guest_call(CONFIG_GET, 1, (uint32_t[]){ id });
+		if (cur == want)
+			continue;
+		guest_call(CONFIG_SET, 2, (uint32_t[]){ id, (uint32_t)want });
+		got = (int)guest_call(CONFIG_GET, 1, (uint32_t[]){ id });
+		fprintf(stderr, "[vita] config %d: %d -> %d%s\n", held[i].id,
+			cur, got, got != want ? " (not taken, let go)" : "");
+		if (got != want)
+			held[i].want = -1;
+	}
+}
+#endif
+
 void modern_frame(void)
 {
 	static int state; /* 0 waiting for the menus, 1 in, -1 not this build */
@@ -5897,6 +5960,9 @@ void modern_frame(void)
 		SDL_SetAtomicInt(&g_menus_in, 1);
 	}
 	game_shadows_follow();
+#ifdef __vita__
+	vita_config_hold();
+#endif
 #ifdef FFXI_WRAP_CONFIG_SET
 	volume_follow();
 #endif
