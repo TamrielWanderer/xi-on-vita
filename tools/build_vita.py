@@ -400,9 +400,10 @@ def fast_paths():
     """Turns on the native replacements for the game's hottest functions.
 
     Posing, matrix math, _ftol, lighting and the menus, as the Linux build
-    has them.
+    has them, and the PS2 client's limits (host/ps2vita.inc).
     """
     os.environ.setdefault('XI_TRANSLATE_PORTABLE_WII', '1')
+    os.environ.setdefault('XI_TRANSLATE_PORTABLE_PS2', '1')
     os.environ.setdefault('XI_RECOMP_X87CMP', '1')
 
 
@@ -412,10 +413,12 @@ def check_wraps(build):
     text = funcs.read_text(encoding='utf-8') if funcs.exists() else ''
     missing = [k for k in build.section('wraps')
                if f'rt_wrap_{k};' not in text]
+    missing += [k for k in build.section('hooks')
+                if f'rt_hook_{k};' not in text]
     if missing:
         raise SystemExit(
             'the translation on disk is older than this build script '
-            f'({len(missing)} wraps missing, such as {missing[0]}): '
+            f'({len(missing)} wraps or hooks missing, such as {missing[0]}): '
             'run again without --no-translate')
 
 
@@ -539,6 +542,7 @@ def host_check(a):
         print('build.h for game build', label)
     build, bp, thirdparty = desktop_tools()
     os.environ.setdefault('XI_TRANSLATE_PORTABLE_WII', '1')
+    os.environ.setdefault('XI_TRANSLATE_PORTABLE_PS2', '1')
     build.write_build_h()
     objs = host_objects(bp, thirdparty, ['runtime/portable/gfx/gfx_null.c'],
                         True)

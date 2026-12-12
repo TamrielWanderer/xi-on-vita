@@ -1330,6 +1330,9 @@ static void setup_cull_prime(void)
 #ifdef FFXI_WII
 #include "ps2limits.inc"
 #else
+#ifdef __vita__
+#include "ps2vita.inc"
+#endif
 #include "gxshadow.inc"
 #endif
 
@@ -1953,6 +1956,9 @@ static void present_hook(void)
 	uipkt_frame();
 	envfast_frame();
 	gxshadow_frame();
+#ifdef __vita__
+	dispobj_frame();
+#endif
 #ifdef FFXI_WII
 	gxzone_frame();
 	dispobj_frame();
@@ -3185,6 +3191,9 @@ int main(int argc, char **argv)
 #ifdef FFXI_WII
 	setup_ps2_heap();
 #else
+#ifdef __vita__
+	vita_ps2_setup();
+#endif
 	gxshadow_setup();
 #endif
 	cexi_init(cexi, game);

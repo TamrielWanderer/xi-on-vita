@@ -71,6 +71,17 @@ PORTABLE_WII_WRAPS = frozenset({
     'ui_glyph', 'ui_scaled', 'ui_sprite', 'vec_xform',
 })
 PORTABLE_WII_HOOKS = frozenset({'name2_draw'})
+# The PS2 client's limits (host/ps2vita.inc), with XI_TRANSLATE_PORTABLE_PS2=1.
+PORTABLE_PS2_WRAPS = frozenset({
+    'dispobj_cap', 'dispobj_del', 'dispobj_new', 'dispobj_ondraw',
+    'dispobj_origin', 'dispobj_put', 'fx_density',
+})
+PORTABLE_PS2_HOOKS = frozenset({'chars_cap', 'magic_skip', 'ps2_frame'})
+PORTABLE_PS2_ADDRS = frozenset({
+    'actor_list', 'actor_table', 'chars_drawn', 'dispbuff', 'fx_full',
+    'pose_hidden_ret', 'ref_player', 'ref_target',
+})
+PORTABLE_PS2_ADDR_PREFIXES = ('dispobj_',)
 PORTABLE_WII_ADDR_PREFIXES = (
     'calclight_', 'env_', 'km_', 'kz_', 'kzdraw_', 'name2_',
     'shadow_ground_', 'uipkt_',
@@ -97,16 +108,21 @@ def section(name):
         return dict(items, **wii)
     if os.environ.get('XI_TRANSLATE_PORTABLE_WII', '0') != '1':
         return items
+    ps2 = os.environ.get('XI_TRANSLATE_PORTABLE_PS2', '0') == '1'
     if name == 'wraps':
-        extra = {k: v for k, v in wii.items() if k in PORTABLE_WII_WRAPS}
+        want = PORTABLE_WII_WRAPS | (PORTABLE_PS2_WRAPS if ps2 else set())
+        extra = {k: v for k, v in wii.items() if k in want}
     elif name == 'hooks':
-        extra = {k: v for k, v in wii.items() if k in PORTABLE_WII_HOOKS}
+        want = PORTABLE_WII_HOOKS | (PORTABLE_PS2_HOOKS if ps2 else set())
+        extra = {k: v for k, v in wii.items() if k in want}
     elif name == 'addresses':
+        want = PORTABLE_WII_ADDRS | (PORTABLE_PS2_ADDRS if ps2 else set())
+        prefixes = PORTABLE_WII_ADDR_PREFIXES + (
+            PORTABLE_PS2_ADDR_PREFIXES if ps2 else ())
         extra = {
             k: v
             for k, v in wii.items()
-            if k in PORTABLE_WII_ADDRS
-            or k.startswith(PORTABLE_WII_ADDR_PREFIXES)
+            if k in want or k.startswith(prefixes)
         }
     else:
         extra = {}
