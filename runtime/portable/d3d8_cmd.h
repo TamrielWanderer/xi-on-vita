@@ -112,7 +112,16 @@ static D3dwBatch *d3dw_batch_get(void)
 	D3dwBatch *b = (D3dwBatch *)calloc(1, sizeof *b);
 	if (b) {
 		b->cap = D3DW_FLUSH_BYTES * 2;
+#ifdef __vita__
+		size_t before = b->cap;
+#endif
 		b->p = (uint8_t *)malloc(b->cap);
+#ifdef __vita__
+		fprintf(stderr,
+			"[d3d8] worker batch %p on thread %u: size %u before its data, %u after, data %p\n",
+			(void *)b, plat_thread_id(), (unsigned int)before,
+			(unsigned int)b->cap, (void *)b->p);
+#endif
 	}
 	if (!b || !b->p) {
 		fprintf(stderr, "d3d8 worker: out of memory for a batch\n");
@@ -336,6 +345,9 @@ static void *d3dw_rec(uint32_t op, uint32_t bytes)
 			(void *)b, (void *)had, (void *)b->p,
 			(unsigned int)b->n, (unsigned int)b->cap, b->recs,
 			g_w.ftail, g_w.fhead);
+		fprintf(stderr,
+			"[d3d8] worker record on thread %u, the game's is %u, the worker's %u\n",
+			plat_thread_id(), g_w.front_tid, g_w.worker_tid);
 		if (!b->cap || b->n > b->cap)
 			abort();
 	}
