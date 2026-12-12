@@ -373,7 +373,9 @@ def game_kit(t, objs, game, device, device_objs, base, ours, archives, link_flag
     wanted = set()
     for part, part_objs in game.items():
         srcs = build_posix.generated(part)
-        wanted.update(listed(t.cc + base + build_posix.GEN_WARNINGS + ['-I', 'generated/' + part, srcs[0]]))
+        wanted.update(listed(
+            t.cc + base + build_posix.GEN_WARNINGS
+            + ['-I', 'generated/' + part, srcs[0]]))
     host = []
     for s in device:
         extra = ['-Dmain=xi_host_main'] if s == 'host/host64.c' else []
