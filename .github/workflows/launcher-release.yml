@@ -126,6 +126,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: launcher/src-tauri
+      - name: Build the account provider
+        if: ${{ vars.PROVIDER_REPO != '' }}
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" "$GITHUB_WORKSPACE/provider-src/tools/package.py" --out "$RUNNER_TEMP/provider"
+          echo "XI_PROVIDER=$RUNNER_TEMP/provider" >> "$GITHUB_ENV"
       - name: Linux libraries and the Tauri CLI
         if: runner.os == 'Linux'
         run: |
