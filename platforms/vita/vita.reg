@@ -3,6 +3,8 @@ REGEDIT4
 ; The Vita's game settings, loaded over ffxi.reg (--reg). The screen's
 ; 960x544 window, a 512x512 background, menus at the window's size
 ; (UI Scale 1) and the lowest settings, to keep the game's memory small.
+; host64.c (vita_screen) holds the window and menus at 960x544 whatever
+; a saved settings file says.
 [HKEY_LOCAL_MACHINE\SOFTWARE\PlayOnlineUS\SquareEnix\FinalFantasyXI]
 "0001"=dword:000003c0
 "0002"=dword:00000220
