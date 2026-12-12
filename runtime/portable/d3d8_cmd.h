@@ -42,6 +42,14 @@ static void d3dw_run(uint32_t op, const void *body,
 static void
 d3dw_after_sync(void); /* d3d8.c: the worker idle, on the game's thread */
 
+/* Where a wait is, for the Vita's sampler (thunk.c). */
+#ifdef __vita__
+#include "thunk.h"
+#define D3DW_AT(s) (rt_prof_at = (s))
+#else
+#define D3DW_AT(s) ((void)(s))
+#endif
+
 typedef struct D3dwRec {
 	uint32_t op,
 		size; /* size: this header and the body, a multiple of 16 */
@@ -169,8 +177,10 @@ static void d3dw_worker(void *arg)
 static volatile uint32_t g_w_log;
 static void d3dw_log_lock(void)
 {
-	while (plat_atomic_cas32(&g_w_log, 0, 1) != 0)
+	while (plat_atomic_cas32(&g_w_log, 0, 1) != 0) {
+		D3DW_AT("worker: wait for the log");
 		plat_wait32(&g_w_log, 1);
+	}
 }
 static void d3dw_log_unlock(void)
 {
@@ -233,6 +243,14 @@ static void d3dw_start(int can)
 			"run as they always have");
 }
 
+#ifdef __vita__
+/* For the Vita's progress log: batches sent and run, and records made. */
+void d3d8_worker_progress(uint32_t *sent, uint32_t *run, uint32_t *recs)
+{
+	*sent = g_w.head, *run = g_w.tail, *recs = (uint32_t)g_w.recs;
+}
+#endif
+
 static int d3dw_on_worker(void)
 {
 	return g_w.threaded && plat_thread_id() == g_w.worker_tid;
@@ -249,6 +267,7 @@ static void d3dw_flush(void)
 		uint32_t t = g_w.tail;
 		if (g_w.head - t < D3DW_NSLOTS)
 			break;
+		D3DW_AT("worker: wait for a slot");
 		plat_wait32(&g_w.tail, t);
 	}
 	g_w.slots[g_w.head % D3DW_NSLOTS] = b;
@@ -272,6 +291,7 @@ static uint32_t d3dw_guest(uint32_t n)
 		if (g_w.gpos + skip + n - c <= D3DW_GUEST)
 			break;
 		d3dw_flush(); /* (what it waits for may not have gone over yet) */
+		D3DW_AT("worker: wait for ring room");
 		plat_wait32(&g_w.gcons, c);
 	}
 	g_w.gpos += skip;
@@ -353,6 +373,7 @@ static int d3dw_sync(void)
 			break;
 		if (!waited)
 			waited = 1, t0 = rt_monotonic_ns();
+		D3DW_AT("worker: wait for it to finish");
 		plat_wait32(&g_w.tail, t);
 	}
 	if (waited)

@@ -1514,6 +1514,8 @@ static void vita_screen(void)
 	reg_override_dword(KEY, "0002", 544);
 	reg_override_dword(KEY, "0037", 960);
 	reg_override_dword(KEY, "0038", 544);
+	/* Windowed, as vita.reg sets it: one screen, no mode change. */
+	reg_override_dword(KEY, "0034", 1);
 }
 #endif
 

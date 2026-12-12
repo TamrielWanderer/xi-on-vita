@@ -34,6 +34,7 @@
 #include "plat_vita.h"
 #include "../../runtime/portable/gfx/gfx_queue.h"
 #include "../../runtime/portable/gthread.h"
+#include "../../runtime/portable/winapi/d3d8.h"
 #include "../../runtime/portable/winapi/thunk.h"
 
 int xi_host_main(int argc, char **argv);
@@ -180,6 +181,7 @@ static void progress_log(void)
 {
 	static uint32_t calls_was, takes_was, ops_was, stalls, lines;
 	uint32_t held, tid, held_ms, takes, head, tail, op, ops;
+	uint32_t wsent, wrun, wrecs;
 	uint32_t calls = thunk_calls;
 	const char *last = thunk_last;
 
@@ -192,6 +194,12 @@ static void progress_log(void)
 		(unsigned int)tid, (unsigned int)held_ms,
 		(unsigned int)(ops - ops_was), (unsigned int)tail,
 		(unsigned int)head, (unsigned int)op);
+	d3d8_worker_progress(&wsent, &wrun, &wrecs);
+	if (wrecs)
+		fprintf(stderr,
+			"[vita] the D3D worker: %u records, batches %u sent, %u run\n",
+			(unsigned int)wrecs, (unsigned int)wsent,
+			(unsigned int)wrun);
 	if (vita_wait_missed)
 		fprintf(stderr, "[vita] %u waits ended with no wake seen\n",
 			(unsigned int)vita_wait_missed);

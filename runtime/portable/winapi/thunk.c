@@ -405,8 +405,14 @@ int thunk_dispatch(Guest *g, uint32_t target)
 		rt_prof_from = was;
 		rt_prof_at = g_thunks[idx].name;
 		r = dispatch(g, target, idx);
-		rt_prof_at = was;
-		rt_prof_from = was_from;
+		/*
+		 * Another thread may have run since, and a shim that waited
+		 * would put back a name that is long out of date.
+		 */
+		if (rt_prof_at == g_thunks[idx].name) {
+			rt_prof_at = was;
+			rt_prof_from = was_from;
+		}
 		return r;
 	}
 #endif

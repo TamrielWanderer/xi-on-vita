@@ -1,10 +1,14 @@
 /* The guest window: pages and heap. See gwin.h. */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "gwin.h"
 #include "plat.h"
 #include "runtime.h"
+#ifdef __vita__
+#include "winapi/thunk.h" /* the sampler's place name */
+#endif
 #ifdef FFXI_WII
 #include "gthread.h"
 #include "memsites.h"
@@ -429,6 +433,18 @@ static void hlock(void)
 		return;
 	uint32_t c = plat_atomic_cas32(&g_hlock, 0, 1);
 
+#ifdef __vita__
+	if (c > 2) {
+		static int said;
+
+		if (!said)
+			fprintf(stderr, "[heap] the lock holds %08x\n",
+				(unsigned int)c);
+		said = 1;
+	}
+	if (c)
+		rt_prof_at = "heap: lock wait";
+#endif
 	while (c != 0) {
 		if (c == 2 || plat_atomic_cas32(&g_hlock, 1, 2) != 0)
 			plat_wait32(&g_hlock, 2);
