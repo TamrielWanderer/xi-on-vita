@@ -503,6 +503,10 @@ def game_kit(t, objs, game, device, device_objs, base, ours, archives, link_flag
         cflags = f.read().split()
     checks += [(here(cflags, part), os.path.join(ROOT, build_posix.generated(part)[0])) for part in game]
     bad = []
+    if llvm:
+        # Xcode's clang cannot read LLVM 18's headers. The phone's own
+        # compiler is LLVM 18, so this check would only report that.
+        checks = []
     for flags, src in checks:
         r = subprocess.run(t.cc[:1] + ['-fsyntax-only'] + flags + [src], capture_output=True, text=True)
         if r.returncode:
