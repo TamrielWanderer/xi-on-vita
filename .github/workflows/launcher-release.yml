@@ -28,10 +28,12 @@
 #   SHA256SUMS                            of all of them
 name: Launcher release
 
-# Only a release's tag runs it: no pull requests, no runs by hand.
+# A release's tag publishes. A run by hand (Actions > Launcher release > Run workflow) builds
+# everything and keeps the files as artifacts, without publishing.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
