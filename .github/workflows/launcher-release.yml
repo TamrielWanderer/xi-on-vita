@@ -239,6 +239,9 @@ jobs:
           python3 tools/build_android.py host --native-tls --no-game
           python3 tools/build_android_apk.py --bundle "$RUNNER_TEMP/xi-bundle"
           echo "XI_ANDROID_BUNDLE=$RUNNER_TEMP/xi-bundle" >> "$GITHUB_ENV"
+      - name: Tauri CLI for Gradle
+        # the Gradle project runs `cargo tauri android android-studio-script`
+        run: command -v cargo-tauri || cargo install tauri-cli --version "^2" --locked
       - name: Build the app
         working-directory: launcher/src-tauri
         run: npx --yes "$TAURI_CLI" android build --apk --target aarch64
