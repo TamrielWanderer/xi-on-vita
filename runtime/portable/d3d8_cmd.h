@@ -320,14 +320,31 @@ static void *d3dw_rec(uint32_t op, uint32_t bytes)
 		abort();
 	}
 	D3DW_AT("worker record: batch");
+#ifdef __vita__
+	D3dwBatch *had = g_w.cur;
+#endif
 	if (!g_w.cur)
 		g_w.cur = d3dw_batch_get();
 	D3DW_AT("worker record: room");
 	D3dwBatch *b = g_w.cur;
 	size_t size = D3DW_ALIGN16(sizeof(D3dwRec) + bytes);
+#ifdef __vita__
+	if (g_w.recs < 4 || !b->cap || b->n > b->cap) {
+		fprintf(stderr,
+			"[d3d8] worker record %u: op %u, %u bytes, batch %p (was %p) data %p, %u of %u used, %u records, free ring %u to %u\n",
+			(unsigned int)g_w.recs, op, (unsigned int)size,
+			(void *)b, (void *)had, (void *)b->p,
+			(unsigned int)b->n, (unsigned int)b->cap, b->recs,
+			g_w.ftail, g_w.fhead);
+		if (!b->cap || b->n > b->cap)
+			abort();
+	}
+#endif
 	if (b->n + size > b->cap) {
+		D3DW_AT("worker record: grow");
 		while (b->n + size > b->cap)
 			b->cap *= 2;
+		D3DW_AT("worker record: realloc");
 		uint8_t *p = (uint8_t *)realloc(b->p, b->cap);
 		if (!p) {
 			fprintf(stderr,
