@@ -373,11 +373,11 @@ def game_kit(t, objs, game, device, device_objs, base, ours, archives, link_flag
     wanted = set()
     for part, part_objs in game.items():
         srcs = build_posix.generated(part)
-        wanted.update(listed(t.cc + base + build_posix.GEN_WARNINGS + ['-I', 'generated/' + part, srcs[0]])[1:])
+        wanted.update(listed(t.cc + base + build_posix.GEN_WARNINGS + ['-I', 'generated/' + part, srcs[0]]))
     host = []
     for s in device:
         extra = ['-Dmain=xi_host_main'] if s == 'host/host64.c' else []
-        wanted.update(listed(t.cc + ours + extra + [s])[1:])
+        wanted.update(listed(t.cc + ours + extra + [s]))
         host.append({'source': s, 'flags': kit_flags(ours + extra)})
     # and every header beside ours: what this build's build.h leaves out (#if) another build's includes
     for folder in {os.path.dirname(os.path.realpath(f)) for f in wanted}:
