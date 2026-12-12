@@ -26,37 +26,23 @@
 		0117C6C7E5EBCAF857F7708E /* cab.rs */ = {isa = PBXFileReference; path = cab.rs; sourceTree = "<group>"; };
 		015A7979E4EBD473C19CEC30 /* rar5.rs */ = {isa = PBXFileReference; path = rar5.rs; sourceTree = "<group>"; };
 		048DBCB7E471E31CCC375E93 /* installer.rs */ = {isa = PBXFileReference; path = installer.rs; sourceTree = "<group>"; };
-		09BDD6E1964D50DA40D0A01A /* patch.rs */ = {isa = PBXFileReference; path = patch.rs; sourceTree = "<group>"; };
 		0B16022EACC145FF5062ADC3 /* advanced.rs */ = {isa = PBXFileReference; path = advanced.rs; sourceTree = "<group>"; };
 		1366BE67517F33366081C7C1 /* ffxi-launcher_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "ffxi-launcher_iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
-		14261F68130B27A27A201AC6 /* lz.rs */ = {isa = PBXFileReference; path = lz.rs; sourceTree = "<group>"; };
 		14AB128AF6D6A131BD1956C7 /* installs.rs */ = {isa = PBXFileReference; path = installs.rs; sourceTree = "<group>"; };
 		1D6279D025D9E1383320B767 /* msi.rs */ = {isa = PBXFileReference; path = msi.rs; sourceTree = "<group>"; };
 		247D4816C5706429F08A3E58 /* addons.rs */ = {isa = PBXFileReference; path = addons.rs; sourceTree = "<group>"; };
-		26DC954763FC75FA12014504 /* lsbpol.rs */ = {isa = PBXFileReference; path = lsbpol.rs; sourceTree = "<group>"; };
-		2DED6395AEFB6F25370A856C /* social_lsb.rs */ = {isa = PBXFileReference; path = social_lsb.rs; sourceTree = "<group>"; };
 		390139B9B772C00084853857 /* android.rs */ = {isa = PBXFileReference; path = android.rs; sourceTree = "<group>"; };
 		455CEFB92986BF78A05406BF /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
-		46EF6A6B6125130273555417 /* mod.rs */ = {isa = PBXFileReference; path = mod.rs; sourceTree = "<group>"; };
 		493E660A15397917A46CD898 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
-		4C824DC17B60690D1F04D4C9 /* rom_384_118_30260904_0.olc */ = {isa = PBXFileReference; path = rom_384_118_30260904_0.olc; sourceTree = "<group>"; };
-		4EF4225AA35391409D3B14BC /* pml.rs */ = {isa = PBXFileReference; path = pml.rs; sourceTree = "<group>"; };
 		5176ACD5FC4C951427B68887 /* steamart.rs */ = {isa = PBXFileReference; path = steamart.rs; sourceTree = "<group>"; };
 		56A134717607647A84156799 /* android_game.rs */ = {isa = PBXFileReference; path = android_game.rs; sourceTree = "<group>"; };
 		5874C4EDEDD431B53E714805 /* folder_copy.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = folder_copy.m; sourceTree = "<group>"; };
-		5D3352E9F63113F477CCD6FE /* cfg.rs */ = {isa = PBXFileReference; path = cfg.rs; sourceTree = "<group>"; };
 		5DEC0E3D738D171EA234C48E /* phone.rs */ = {isa = PBXFileReference; path = phone.rs; sourceTree = "<group>"; };
-		6268E4030CC1E397F955E72F /* patch_sin_30260904_0.bin */ = {isa = PBXFileReference; lastKnownFileType = archive.macbinary; path = patch_sin_30260904_0.bin; sourceTree = "<group>"; };
 		6A893C62BE7467353647DAF0 /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
-		6F54DBE7957637FF89783116 /* viewer_patch.ver */ = {isa = PBXFileReference; path = viewer_patch.ver; sourceTree = "<group>"; };
-		73736858BDA28E7BEF648325 /* patch_sin_30260904_1.olc */ = {isa = PBXFileReference; path = patch_sin_30260904_1.olc; sourceTree = "<group>"; };
 		74EEA0BF83C35034A226569D /* ios_game.rs */ = {isa = PBXFileReference; path = ios_game.rs; sourceTree = "<group>"; };
 		7741349E32A303260D7A212F /* art.rs */ = {isa = PBXFileReference; path = art.rs; sourceTree = "<group>"; };
-		7A15A27E14C5A2A92BE931DC /* patch_sin_30260904_1.slc */ = {isa = PBXFileReference; path = patch_sin_30260904_1.slc; sourceTree = "<group>"; };
 		83BA414C39106CF018319578 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
-		8F5B59CA745997900DF9936A /* pol.rs */ = {isa = PBXFileReference; path = pol.rs; sourceTree = "<group>"; };
 		940C61B31D8D1BFB87C0E001 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
-		9454885FB64E605F18469C14 /* polhost.rs */ = {isa = PBXFileReference; path = polhost.rs; sourceTree = "<group>"; };
 		94D912721B8B6659FF829C9F /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
 		97C4EABDD2DB26B9B9AEA3C4 /* game.rs */ = {isa = PBXFileReference; path = game.rs; sourceTree = "<group>"; };
 		9894F25A60D9094F016E4AB2 /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
@@ -65,23 +51,15 @@
 		ADB4E66BB38519C07C85BF89 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
 		B4CDCD42907CDFA6E096A380 /* lsb.rs */ = {isa = PBXFileReference; path = lsb.rs; sourceTree = "<group>"; };
 		B9107F4D3F3CEA2ABEBCBACE /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
-		BA389351998FE1E6634B504E /* pol_face.rs */ = {isa = PBXFileReference; path = pol_face.rs; sourceTree = "<group>"; };
 		C4E3D2B0D577606049BF25D9 /* ffxi-launcher_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "ffxi-launcher_iOS.entitlements"; sourceTree = "<group>"; };
 		C5B915493EA70E4979BA3DBC /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
-		DCB55EF112FC4AB6CB709294 /* social.rs */ = {isa = PBXFileReference; path = social.rs; sourceTree = "<group>"; };
 		DF37A67B92EC8B1B2D440715 /* mod.rs */ = {isa = PBXFileReference; path = mod.rs; sourceTree = "<group>"; };
-		DF646C03C244AC53FAD56099 /* rom_384_118_30260805_0.dat */ = {isa = PBXFileReference; path = rom_384_118_30260805_0.dat; sourceTree = "<group>"; };
 		E089B1A50373EE9EE494EEBD /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		E17FC55AEE987CD361A53B2B /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
-		E4509E35483711F5FA1A6E29 /* ffxi_patch.ver */ = {isa = PBXFileReference; path = ffxi_patch.ver; sourceTree = "<group>"; };
-		E4D4B0F58A1A2D2526DA9E99 /* polweb.rs */ = {isa = PBXFileReference; path = polweb.rs; sourceTree = "<group>"; };
-		E6BD84BAF2A1CF7E4772EA98 /* patch_cfg_head.lz */ = {isa = PBXFileReference; path = patch_cfg_head.lz; sourceTree = "<group>"; };
 		EC1417ECAC629DF4EC828B52 /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
-		EE317A564B9A48CB1F108126 /* .gitattributes */ = {isa = PBXFileReference; path = .gitattributes; sourceTree = "<group>"; };
 		EECB51E4505612B57AAB7897 /* ios_build.rs */ = {isa = PBXFileReference; path = ios_build.rs; sourceTree = "<group>"; };
 		F4C48892D6FC954EF8D89076 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		F553A044EA3F1B041ACE9364 /* deck.rs */ = {isa = PBXFileReference; path = deck.rs; sourceTree = "<group>"; };
-		FBF012D684C37535F3224977 /* patchver.rs */ = {isa = PBXFileReference; path = patchver.rs; sourceTree = "<group>"; };
 		FDB574FB2F717819F2DD2EB4 /* config.rs */ = {isa = PBXFileReference; path = config.rs; sourceTree = "<group>"; };
 		FF291A521DA1FB50080B3B2C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -105,18 +83,6 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		187FEF72BEAD4D365BFF16D0 /* patcher */ = {
-			isa = PBXGroup;
-			children = (
-				5D3352E9F63113F477CCD6FE /* cfg.rs */,
-				14261F68130B27A27A201AC6 /* lz.rs */,
-				46EF6A6B6125130273555417 /* mod.rs */,
-				FBF012D684C37535F3224977 /* patchver.rs */,
-				420A01510F42AA6CC2B33BCB /* testdata */,
-			);
-			path = patcher;
-			sourceTree = "<group>";
-		};
 		18ED4510E4EFCD55D610756D /* Externals */ = {
 			isa = PBXGroup;
 			children = (
@@ -131,22 +97,6 @@
 				C5B915493EA70E4979BA3DBC /* Info.plist */,
 			);
 			path = "ffxi-launcher_iOS";
-			sourceTree = "<group>";
-		};
-		420A01510F42AA6CC2B33BCB /* testdata */ = {
-			isa = PBXGroup;
-			children = (
-				EE317A564B9A48CB1F108126 /* .gitattributes */,
-				E4509E35483711F5FA1A6E29 /* ffxi_patch.ver */,
-				E6BD84BAF2A1CF7E4772EA98 /* patch_cfg_head.lz */,
-				6268E4030CC1E397F955E72F /* patch_sin_30260904_0.bin */,
-				73736858BDA28E7BEF648325 /* patch_sin_30260904_1.olc */,
-				7A15A27E14C5A2A92BE931DC /* patch_sin_30260904_1.slc */,
-				DF646C03C244AC53FAD56099 /* rom_384_118_30260805_0.dat */,
-				4C824DC17B60690D1F04D4C9 /* rom_384_118_30260904_0.olc */,
-				6F54DBE7957637FF89783116 /* viewer_patch.ver */,
-			);
-			path = testdata;
 			sourceTree = "<group>";
 		};
 		45D4C19FBB23ABEBF141D516 /* src */ = {
@@ -166,21 +116,11 @@
 				74EEA0BF83C35034A226569D /* ios_game.rs */,
 				EC1417ECAC629DF4EC828B52 /* lib.rs */,
 				B4CDCD42907CDFA6E096A380 /* lsb.rs */,
-				26DC954763FC75FA12014504 /* lsbpol.rs */,
 				ADB4E66BB38519C07C85BF89 /* main.rs */,
-				09BDD6E1964D50DA40D0A01A /* patch.rs */,
 				5DEC0E3D738D171EA234C48E /* phone.rs */,
-				4EF4225AA35391409D3B14BC /* pml.rs */,
-				BA389351998FE1E6634B504E /* pol_face.rs */,
-				8F5B59CA745997900DF9936A /* pol.rs */,
-				9454885FB64E605F18469C14 /* polhost.rs */,
-				E4D4B0F58A1A2D2526DA9E99 /* polweb.rs */,
 				A23EEE1E8C7F9AAE1164B789 /* selfupdate.rs */,
-				2DED6395AEFB6F25370A856C /* social_lsb.rs */,
-				DCB55EF112FC4AB6CB709294 /* social.rs */,
 				5176ACD5FC4C951427B68887 /* steamart.rs */,
 				D6A832B25629CEE08B600F63 /* gamefiles */,
-				187FEF72BEAD4D365BFF16D0 /* patcher */,
 			);
 			name = src;
 			path = ../../src;
