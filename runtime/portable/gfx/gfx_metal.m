@@ -2445,7 +2445,7 @@ static id<MTLSamplerState> sampler(const GfxSampler *k)
 
 /*
  * The same, with mips picked bias levels finer (negative for the upscaler's
- * world). With bias 0, or on Metal without sampler bias (before macOS 26, or an older SDK), this
+ * world). With bias 0, on Metal before macOS 26, or with an older SDK, this
  * is sampler().
  */
 static Map g_bsamplers;
@@ -2453,10 +2453,7 @@ static id<MTLSamplerState> sampler_bias(const GfxSampler *k, float bias)
 {
 	if (bias == 0.0f || k->mip == 0)
 		return sampler(k);
-#if (defined(__MAC_OS_X_VERSION_MAX_ALLOWED) &&                                 \
-     __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000) ||                               \
-	(defined(__IPHONE_OS_VERSION_MAX_ALLOWED) &&                            \
-	 __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000)
+#if defined(__MAC_26_0) || defined(__IPHONE_26_0)
 	if (@available(macOS 26.0, iOS 26.0, *)) {
 		struct {
 			GfxSampler k;
