@@ -226,6 +226,10 @@ jobs:
       - name: Build the account provider
         if: ${{ vars.PROVIDER_REPO != '' }}
         run: |
+          # cc-rs wants the NDK's clang under the target's name, with an API level
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export PATH="$bin:$PATH" CC_aarch64_linux_android="$bin/aarch64-linux-android29-clang" \
+            AR_aarch64_linux_android="$bin/llvm-ar"
           python3 "$GITHUB_WORKSPACE/provider-src/tools/package.py" --target aarch64-linux-android --out "$RUNNER_TEMP/provider"
           echo "XI_PROVIDER=$RUNNER_TEMP/provider" >> "$GITHUB_ENV"
       - name: The game, split for the phone
