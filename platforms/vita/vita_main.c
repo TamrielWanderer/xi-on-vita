@@ -235,6 +235,14 @@ static void *mem_log(void *arg)
 			(unsigned int)th.status, (unsigned int)th.waitType,
 			(unsigned int)th.waitId,
 			(unsigned int)(th.runClocks / 1000));
+		{
+			unsigned int units, pages;
+
+			vita_window_use(&units, &pages);
+			fprintf(stderr,
+				"[vita] guest window: %u MB of main memory holds %u MB of pages\n",
+				units, pages);
+		}
 		progress_log();
 		sample_log();
 		sceKernelDelayThread(10 * 1000 * 1000);

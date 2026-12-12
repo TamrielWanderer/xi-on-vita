@@ -109,9 +109,43 @@ static int page_range(void *ptr, size_t size, uint32_t *lo, uint32_t *hi)
 	return *hi <= g_pages;
 }
 
+/* Commits that may use the headroom, while above zero. */
+static int g_use_headroom;
+
+void vita_commit_headroom(int use)
+{
+	__atomic_add_fetch(&g_use_headroom, use ? 1 : -1, __ATOMIC_SEQ_CST);
+}
+
+void vita_window_use(unsigned int *units_mb, unsigned int *pages_mb)
+{
+	uint32_t units = 0, pages = 0;
+
+	pthread_mutex_lock(&g_mem_lock);
+	for (uint32_t u = 0; u < g_pages / UNIT_PAGES; ++u) {
+		units += g_unit_pages[u] != 0;
+		pages += g_unit_pages[u];
+	}
+	pthread_mutex_unlock(&g_mem_lock);
+	*units_mb = units;
+	*pages_mb = pages / UNIT_PAGES;
+}
+
+unsigned int vita_free_mb(void)
+{
+	SceKernelFreeMemorySizeInfo info;
+
+	memset(&info, 0, sizeof(info));
+	info.size = sizeof(info);
+	if (sceKernelGetFreeMemorySize(&info) < 0 || info.size_user < 0)
+		return 0;
+	return (unsigned int)((size_t)info.size_user / MB);
+}
+
 /*
  * Whether main memory can back the units the pages [lo, hi) need. The
- * headroom is what the C heap and new thread stacks can still take.
+ * headroom is what the C heap and new thread stacks can still take, so a
+ * thread's stack may use it (vita_commit_headroom).
  */
 static int have_room(uint32_t lo, uint32_t hi)
 {
@@ -126,7 +160,11 @@ static int have_room(uint32_t lo, uint32_t hi)
 	memset(&info, 0, sizeof(info));
 	info.size = sizeof(info);
 	return sceKernelGetFreeMemorySize(&info) >= 0 && info.size_user > 0 &&
-	       (size_t)info.size_user >= need + HEADROOM;
+	       (size_t)info.size_user >=
+		       need + (__atomic_load_n(&g_use_headroom,
+					       __ATOMIC_SEQ_CST) ?
+				       0 :
+				       HEADROOM);
 }
 
 static int commit_locked(uint32_t lo, uint32_t hi)

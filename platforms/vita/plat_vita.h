@@ -12,6 +12,19 @@ int vita_commit(void *p, size_t size);
 void vita_decommit(void *p, size_t size);
 void vita_release(void);
 
+/*
+ * Commits leave 8 MB of main memory free for the C heap and thread stacks.
+ * Between vita_commit_headroom(1) and (0) a commit may use that too.
+ */
+void vita_commit_headroom(int use);
+/*
+ * The guest window's real memory in MB, and how much of it holds committed
+ * pages. The difference is lost to pages scattered over 1 MB units.
+ */
+void vita_window_use(unsigned int *units_mb, unsigned int *pages_mb);
+/* Main memory free, in MB. */
+unsigned int vita_free_mb(void);
+
 /* ms ~0u: no timeout. May return early. */
 void vita_wait32(volatile uint32_t *addr, uint32_t expected, uint32_t ms);
 void vita_wake_all32(volatile uint32_t *addr);

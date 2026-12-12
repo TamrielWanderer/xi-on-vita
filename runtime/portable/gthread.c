@@ -12,6 +12,7 @@
 #ifdef __vita__
 #include <psp2/kernel/threadmgr.h>
 
+#include "plat_vita.h"
 #include "winapi/kobj.h"
 #endif
 #if defined(__APPLE__) || defined(__linux__)
@@ -590,11 +591,15 @@ GThread *gt_self(void)
 	static int made;
 	uint32_t used = made++ ? GT_STACK_TOP : GT_STACK_SIZE;
 	uint32_t stack = gwin_reserve(0, GT_STACK_SIZE);
+	int reserved = stack != 0;
+	unsigned int free_mb = vita_free_mb();
 
+	vita_commit_headroom(1);
 	if (stack && !gwin_commit(stack + GT_STACK_SIZE - used, used)) {
 		gwin_release(stack);
 		stack = 0;
 	}
+	vita_commit_headroom(0);
 #else
 	uint32_t stack = gwin_alloc(GT_STACK_SIZE);
 #endif
@@ -604,8 +609,9 @@ GThread *gt_self(void)
 #endif
 	if (!t || !stack || !teb) {
 #ifdef __vita__
-		rt_log("[vita] thread %d: record %d, stack %d, block %d\n",
-		       made, t != NULL, stack != 0, teb != 0);
+		rt_log("[vita] thread %d: record %d, stack %d (address space %d), block %d, main memory %u MB free\n",
+		       made, t != NULL, stack != 0, reserved, teb != 0,
+		       free_mb);
 #endif
 		rt_log("[recomp] out of memory creating a guest thread\n");
 		fflush(NULL);
