@@ -67,6 +67,9 @@ jobs:
     needs: check
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
@@ -349,6 +352,9 @@ jobs:
     needs: [check, build, android, ios]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -361,7 +367,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.check.outputs.version }}
-        working-directory: launcher/dist
+        working-directory: dist
         run: |
           sha256sum -- * > SHA256SUMS
           python3 - <<'EOF'
