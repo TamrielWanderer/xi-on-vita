@@ -449,9 +449,18 @@ static void copy_guest(uint32_t to, uint32_t from, uint32_t bytes)
  */
 static int box_of(uint32_t vb, uint32_t prim, uint32_t count, float box[6])
 {
+#ifdef GXW_WII
 	const uint32_t mem = vb ? d3d8_host_zone_vb(vb) : 0;
 
 	return mem && gxzone_box(vb, mem, 0, prim, count, box);
+#else
+	/* gxzone keeps the boxes, and only the Wii builds it. */
+	(void)vb;
+	(void)prim;
+	(void)count;
+	(void)box;
+	return 0;
+#endif
 }
 
 /*
@@ -478,7 +487,11 @@ static int box_once(uint32_t sub, uint32_t vb, uint32_t prim, uint32_t count,
 	if (!g_boxm)
 		return box_of(vb, prim, count, box);
 	struct BoxMemo *m = &g_boxm[(sub >> 3) * 2654435761u >> 22 & 1023u];
+#ifdef GXW_WII
 	const uint32_t gen = gxzone_gen();
+#else
+	const uint32_t gen = 0;
+#endif
 
 	if (m->sub == sub && m->vb == vb && m->prim == prim &&
 	    m->count == count && m->gen == gen && sub) {

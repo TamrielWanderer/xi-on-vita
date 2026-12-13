@@ -189,6 +189,7 @@ from the host, and the D3D worker runs them.
 
 - The log says `[gxworld] the zone's instances drawn here` at startup.
 - Morphing, bump-mapped and animated models stay the game's.
+- The Vita build has no boxes for `FFXI_GX_ZONECULL`.
 - `FFXI_GX_WORLD_DRY=1` compares on the game's thread. Do not use it
   with the worker on.
 
