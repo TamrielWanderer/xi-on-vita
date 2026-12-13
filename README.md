@@ -50,7 +50,7 @@ Find your device, then follow its guide. Each guide goes from nothing to the tit
 | **PS4** | Experimental | Jailbroken console, fake PKG (branch `port/ps4`) | [PS4](docs/platforms/ps4.md) |
 | **Nintendo Switch** | Experimental | Homebrew `.nro` for a console running Atmosphère | [Switch](docs/platforms/switch.md) |
 | **Nintendo Wii** | Experimental | Homebrew Channel app, built on your PC | [Wii](docs/platforms/wii.md) |
-| **PS Vita** | In testing, not playable yet | HENkaku console, VPK built on your PC | [Status](#ps-vita-port-status), [developer notes](docs/platforms/vita-dev.md) |
+| **PS Vita** | In testing, not playable yet | HENkaku console, VPK built on your PC | [Status](#ps-vita-port-status), [install](docs/platforms/vita.md), [developer notes](docs/platforms/vita-dev.md) |
 
 Every device needs two things: your own copy of the game (a `FINAL FANTASY XI` folder from a
 [supported version](docs/new-client-version.md#supported-builds), with `FFXiMain.dll` and `ROM` in
@@ -86,17 +86,12 @@ game can use the fourth core.
 > refuses to change anything in the game's `ROM` and `sound` folders and logs
 > every file it changes, to rule itself out as the cause.
 >
-> Copy the game to the card with `robocopy`. This is a must. Earlier copies
-> made other ways left the card damaged. `robocopy` copies one file at a
-> time, keeps a log, never deletes anything on the card and can be run
-> again if it stops. Change the drive letters to match your PC:
->
-> ```
-> robocopy "D:\VitaPort\data\xi-on-anything" "E:\data\xi-on-anything" /E /FFT /R:3 /W:5 /NP /NDL /NFL /TEE /LOG:"D:\VitaPort\robocopy.log"
-> ```
->
-> The source is the folder that `build_vita.py setup` writes. Use Safely
-> Remove in Windows before you leave VitaShell's USB mode.
+> Copy the game to the card with `install-vita.bat`
+> ([install steps](docs/platforms/vita.md)). It uses `robocopy`, which
+> copies one file at a time, keeps a log, never deletes anything on the
+> card and can be run again if it stops. Earlier copies made other ways
+> left the card damaged. Use Safely Remove in Windows before you leave
+> VitaShell's USB mode.
 >
 > We are also testing compressed game files, to put less data on the card.
 

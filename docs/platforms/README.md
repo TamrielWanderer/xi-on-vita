@@ -22,7 +22,7 @@ from you:
 | Android (ARM64) | Experimental | Debug APK | [android.md](android.md) |
 | Nintendo Switch | Experimental | Homebrew `.nro`, built on your PC | [switch.md](switch.md) |
 | Nintendo Wii | Experimental | Homebrew Channel app, built on your PC | [wii.md](wii.md) |
-| PS Vita | In testing, not playable yet | Developer notes only | [vita-dev.md](vita-dev.md) |
+| PS Vita | In testing, not playable yet | Homebrew `.vpk`, built on your PC | [vita.md](vita.md) |
 
 ## Where each port's code is
 
