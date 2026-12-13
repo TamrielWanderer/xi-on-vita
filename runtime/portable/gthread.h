@@ -76,6 +76,13 @@ void gt_progress(uint32_t *held, uint32_t *tid, uint32_t *held_ms,
 		 uint32_t *takes);
 /* The game thread's waits for the lock since the start. Read differences. */
 void gt_game_lock_waits(uint32_t *n, uint32_t *us);
+/*
+ * More on the game thread's waits. shut_us: the lock was free but kept for
+ * a hungry thread. yields: turns it gave up, and yield_us: the time until
+ * a waiter took each. late: no waiter took it within a millisecond.
+ */
+void gt_game_lock_detail(uint32_t *shut_us, uint32_t *yields,
+			 uint32_t *yield_us, uint32_t *late);
 /* Logs every guest thread: what the kernel says it waits on, and its shim. */
 void gt_threads_log(void);
 #endif

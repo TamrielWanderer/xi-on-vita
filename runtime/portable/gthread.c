@@ -49,6 +49,9 @@ static GT_ALIGN64 uint64_t g_acquired_at;
 static volatile uint32_t g_holder, g_takes; /* the stall log's */
 /* The game thread's waits for the lock while another thread had it. */
 static uint32_t g_game_waits_n, g_game_waits_us;
+/* gt_game_lock_detail */
+static uint64_t g_game_shut_ns, g_game_yield_ns;
+static uint32_t g_game_yields, g_game_yield_late;
 #endif
 
 static inline uint32_t load32_sc(const uint32_t *p)
@@ -71,7 +74,15 @@ static inline uint32_t load32_sc(const uint32_t *p)
  * One's), equal turns cost it 15% of its time.
  */
 #define QUANTUM_NS 1000000ull
+/*
+ * Each handover costs the Vita's game thread over a millisecond, so it
+ * hands over half as often.
+ */
+#ifdef __vita__
+#define GAME_QUANTUM_NS 16000000ull
+#else
 #define GAME_QUANTUM_NS 8000000ull
+#endif
 static RT_TLS uint64_t t_quantum_ns;
 
 static RT_TLS uint64_t t_wait_ns; /* gt_wait_ns */
@@ -246,6 +257,9 @@ static void bar_lock(int game)
 {
 	uint64_t w0 = 0;
 	int hungry = 0;
+#ifdef __vita__
+	uint64_t shut_at = 0;
+#endif
 
 	if (game)
 		plat_atomic_add32(&g_game_wants, 1);
@@ -267,6 +281,12 @@ static void bar_lock(int game)
 
 		if (!w0)
 			w0 = now;
+#ifdef __vita__
+		/* Time the lock was free but kept for a hungry thread. */
+		if (shut_at)
+			g_game_shut_ns += now - shut_at;
+		shut_at = game && !may && !load32_sc(&g_word) ? now : 0;
+#endif
 		if (!hungry && now - w0 > HUNGRY_NS) {
 			hungry = 1;
 			plat_atomic_add32(&g_hungry, 1);
@@ -350,6 +370,15 @@ void gt_lock(void)
 }
 
 #ifdef __vita__
+void gt_game_lock_detail(uint32_t *shut_us, uint32_t *yields,
+			 uint32_t *yield_us, uint32_t *late)
+{
+	*shut_us = (uint32_t)(g_game_shut_ns / 1000u);
+	*yields = g_game_yields;
+	*yield_us = (uint32_t)(g_game_yield_ns / 1000u);
+	*late = g_game_yield_late;
+}
+
 void gt_game_lock_waits(uint32_t *n, uint32_t *us)
 {
 	*n = g_game_waits_n;
@@ -504,13 +533,24 @@ static void yield_if_due(void)
 		for (unsigned int spin = 0; load32_sc(&rt_lock_contended) &&
 					    load32_sc(&g_seq) - seq < 2;
 		     ++spin) {
-			if (rt_monotonic_ns() - t0 > 1000000ull)
+			if (rt_monotonic_ns() - t0 > 1000000ull) {
+#ifdef __vita__
+				if (gt_is_game())
+					g_game_yield_late++;
+#endif
 				break;
+			}
 			if (spin < 256 || (GAME_SPIN_NS && gt_is_game()))
 				plat_pause();
 			else
 				plat_wait32_ms(&g_seq, load32_sc(&g_seq), 1);
 		}
+#ifdef __vita__
+		if (gt_is_game()) {
+			g_game_yields++;
+			g_game_yield_ns += rt_monotonic_ns() - t0;
+		}
+#endif
 	}
 	gt_lock();
 }
