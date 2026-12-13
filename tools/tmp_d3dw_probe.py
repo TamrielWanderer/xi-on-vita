@@ -7,18 +7,11 @@ sys.path.insert(0, 'tools')
 import build_vita as bv  # pylint: disable=wrong-import-position
 import vita_toolchain as tc  # pylint: disable=wrong-import-position
 
-VARIANTS = [
-    [], ['-fno-tree-pta'], ['-fno-tree-dse'], ['-fno-tree-dce'],
-    ['-fno-ipa-modref'], ['-fno-ipa-pure-const'], ['-fno-ipa-reference'],
-    ['-fno-builtin-malloc'], ['-fno-malloc-dce'], ['-fmalloc-dce=0'],
-    ['-fno-allocation-dce'], ['-fno-tree-fre', '-fno-tree-pre'],
-    ['-fno-lifetime-dse'], ['-fno-tree-vrp'], ['-O1'],
-    ['-fno-inline'], ['-fno-delete-null-pointer-checks'],
-]
+VARIANTS = [[], ['-ftree-pta']]
 
 
 def main():
-    _b, _bp, thirdparty = bv.desktop_tools()
+    thirdparty = bv.desktop_tools()[2]
     base = (bv.flags() + thirdparty.flags('mbedtls') + bv.MBEDTLS_CONFIG
             + ['-DGFX_QUEUE', '-Dmain=xi_host_main', '-std=gnu11'])
     for v in VARIANTS:

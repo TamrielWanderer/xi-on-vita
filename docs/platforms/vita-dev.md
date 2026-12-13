@@ -146,8 +146,8 @@ from 16 to 19 fps, with stretches at 26 to 27.
 
 VitaSDK's GCC 15.2 compiled the worker's batch allocation to a batch of
 zeros, and the game hung on a black screen at its first Direct3D call.
-`d3dw_batch_get` is written to avoid that. The fix has not run on a
-console.
+The port is built with `-fno-tree-pta`, which keeps the stores. The fix
+has not run on a console.
 
 ## Occlusion
 

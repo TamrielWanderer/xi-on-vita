@@ -73,6 +73,9 @@ GEN_ALL, GEN_FFXI = 'generated/vita-all', 'generated/vita-ffxi'
 # Thumb-2 halves the translation's size. XI_VITA_ARM=1 builds ARM code.
 ARCH = ['-march=armv7-a', '-mtune=cortex-a9', '-mfpu=neon', '-mfloat-abi=hard',
         '-marm' if os.environ.get('XI_VITA_ARM') == '1' else '-mthumb']
+# VitaSDK's GCC 15.2 drops stores to a block it has just allocated when its
+# points-to pass is on. The D3D worker's first batch came out all zeros.
+NO_PTA = ['-fno-tree-pta']
 
 # Extended memory: 365 MiB of main memory instead of 256.
 ATTRIBUTE2 = 12
@@ -108,7 +111,7 @@ GXM_SOURCES = [
 
 
 def flags():
-    return ARCH + [
+    return ARCH + NO_PTA + [
         '-O2',
         '-g',
         '-ffunction-sections',
@@ -400,7 +403,7 @@ def desktop_tools():
     os.environ['XI_TP_CFLAGS'] = ' '.join(
         # thirdparty.py adds -fPIE on Linux. vita-elf-create rejects the
         # relocations that makes.
-        ARCH + ['-ffunction-sections', '-fno-PIE']
+        ARCH + NO_PTA + ['-ffunction-sections', '-fno-PIE']
         + [shlex.quote(f) for f in MBEDTLS_CONFIG])
     import build
     import build_posix

@@ -109,22 +109,15 @@ static D3dwBatch *d3dw_batch_get(void)
 		return b;
 	}
 	D3DW_AT("worker record: new batch");
-	/*
-	 * Both blocks first, then the fields. VitaSDK's GCC 15.2 drops the
-	 * stores and the malloc when they sit between calloc and the check
-	 * of b->p, and returns a batch of zeros.
-	 */
-	D3dwBatch *b = (D3dwBatch *)malloc(sizeof(*b));
-	uint8_t *data = (uint8_t *)malloc(D3DW_FLUSH_BYTES * 2);
-
-	if (!b || !data) {
+	D3dwBatch *b = (D3dwBatch *)calloc(1, sizeof *b);
+	if (b) {
+		b->cap = D3DW_FLUSH_BYTES * 2;
+		b->p = (uint8_t *)malloc(b->cap);
+	}
+	if (!b || !b->p) {
 		fprintf(stderr, "d3d8 worker: out of memory for a batch\n");
 		abort();
 	}
-	b->p = data;
-	b->n = 0;
-	b->cap = D3DW_FLUSH_BYTES * 2;
-	b->recs = 0;
 	return b;
 }
 
