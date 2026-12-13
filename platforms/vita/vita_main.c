@@ -181,6 +181,8 @@ static void progress_log(void)
 {
 	static uint32_t calls_was, takes_was, ops_was, stalls, lines;
 	static uint32_t waits_was, wait_us_was, sleeps_was, slept_us_was;
+	static uint32_t shut_us_was, yields_was, yield_us_was, late_was;
+	uint32_t shut_us, yields, yield_us, late;
 	static uint32_t after_us_was;
 	uint32_t waits, wait_us, sleeps, slept_us, after_us;
 	uint32_t held, tid, held_ms, takes, head, tail, op, ops;
@@ -206,6 +208,17 @@ static void progress_log(void)
 		(unsigned int)((after_us - after_us_was) / 1000u),
 		(unsigned int)((slept_us - slept_us_was) / 1000u),
 		(unsigned int)(sleeps - sleeps_was));
+	gt_game_lock_detail(&shut_us, &yields, &yield_us, &late);
+	fprintf(stderr,
+		"[vita] game thread: %u ms of the wait the lock was free but kept for a hungry thread; gave up %u turns, %u ms until a waiter took them, %u not taken\n",
+		(unsigned int)((shut_us - shut_us_was) / 1000u),
+		(unsigned int)(yields - yields_was),
+		(unsigned int)((yield_us - yield_us_was) / 1000u),
+		(unsigned int)(late - late_was));
+	shut_us_was = shut_us;
+	yields_was = yields;
+	yield_us_was = yield_us;
+	late_was = late;
 	waits_was = waits;
 	wait_us_was = wait_us;
 	sleeps_was = sleeps;
