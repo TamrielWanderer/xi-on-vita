@@ -32,12 +32,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* d3d8.c has the lit-vertex count and zone4 only in the Wii's builds. */
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+#define GXW_WII 1
+#endif
+
 #include "build.h"
-#include "d3d8.h"
+#include "../runtime/portable/winapi/d3d8.h"
 #include "gthread.h"
 #include "gwin.h"
+#ifdef GXW_WII
 #include "gxroom.h"
 #include "gxzone.h"
+#endif
 #include "runtime.h"
 #if defined(FFXI_WII)
 #include "zone_time.h"
@@ -196,11 +203,6 @@ static int env_int(const char *k, int def)
 
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
-#endif
-
-/* d3d8.c has the lit-vertex count and zone4 only in the Wii's builds. */
-#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
-#define GXW_WII 1
 #endif
 
 #ifdef HAVE_GXWORLD
@@ -888,7 +890,9 @@ static int why_left(uint32_t model)
 	return -1;
 }
 
+#ifdef GXW_WII
 #include "zonegx.inc"
+#endif
 
 /*
  * the dry check
