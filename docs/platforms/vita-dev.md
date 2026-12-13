@@ -146,8 +146,10 @@ Changing zones no longer runs out of memory.
 runs them on a second thread. It runs on the console: the median went
 from 16 to 19 fps, with stretches at 26 to 27.
 
-The first batch is made before the thread starts, to guard against a
-race at startup. That build (2db8888) has not run on a console.
+VitaSDK's GCC 15.2 compiled the worker's batch allocation to a batch of
+zeros, and the game hung on a black screen at its first Direct3D call.
+The port is built with `-fno-tree-pta`, which keeps the stores. The fix
+has not run on a console.
 
 ## Occlusion
 

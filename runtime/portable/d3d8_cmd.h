@@ -224,11 +224,6 @@ static void d3dw_start(int can)
          * runs until it waits, so one sharing the render thread's core took turns with it); FFXI_D3D_WORKER_CORE */
 		const char *ce = getenv("FFXI_D3D_WORKER_CORE");
 
-		/*
-		 * The first batch before the thread exists, so the two
-		 * never allocate at the same moment at the start.
-		 */
-		g_w.cur = d3dw_batch_get();
 		D3DW_AT("worker start: thread");
 		if (plat_thread_start_core(d3dw_worker, NULL,
 					   ce && *ce ? atoi(ce) : 2)) {
@@ -333,17 +328,13 @@ static void *d3dw_rec(uint32_t op, uint32_t bytes)
 	D3dwBatch *b = g_w.cur;
 	size_t size = D3DW_ALIGN16(sizeof(D3dwRec) + bytes);
 
+	/* A batch with no room would make the loop below spin. */
 	if (!b->p || !b->cap || b->n > b->cap) {
-		/*
-		 * Seen on the Vita: the first batch came back from
-		 * d3dw_batch_get with every field zero.
-		 */
 		fprintf(stderr,
-			"[d3d8] worker: batch %p lost its data (%p, %u of %u used); made again\n",
+			"d3d8 worker: bad batch %p (%p, %u of %u used)\n",
 			(void *)b, (void *)b->p, (unsigned int)b->n,
 			(unsigned int)b->cap);
-		g_w.cur = NULL;
-		b = g_w.cur = d3dw_batch_get();
+		abort();
 	}
 	if (b->n + size > b->cap) {
 		D3DW_AT("worker record: grow");

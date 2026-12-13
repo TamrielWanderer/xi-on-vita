@@ -77,7 +77,7 @@ game can use the fourth core.
 | Game data | The game files can be stored compressed with no loss: about 7.8 GB, down from about 15 GB. Loading is slower than with a plain copy. |
 | Screen | Locked to the Vita's 960x544. |
 | Memory | The out-of-memory crashes are fixed. New threads have room to start, the game's data pool is smaller, and memory lost to fragmentation fell from about 51 MB to 10 to 20 MB. Changing zones no longer crashes. |
-| Second core for drawing | `FFXI_D3D_WORKER=1` in `run.args` runs on the console. The newest build adds a guard against a race at startup. That build is not tested yet. |
+| Second core for drawing | `FFXI_D3D_WORKER=1` in `run.args` runs on the console. The newest build fixes a black screen at startup with it on. That build is not tested yet. |
 
 > [!NOTE]
 > Testing is held back by storage problems on the test console. The memory
