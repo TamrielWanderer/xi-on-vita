@@ -501,6 +501,8 @@ int main(int argc, char **argv)
 	setenv("FFXI_GXM_STATS", "1", 0);
 	/* What the game's thread waited for from the D3D worker. */
 	setenv("FFXI_D3D_STATS", "1", 0);
+	/* Each check stops the game for up to 60 ms. */
+	setenv("FFXI_D3D_CHECK", "240", 0);
 	setenv("FFXI_AUDIO_STATS", "1", 0);
 	/* Character skinning on NEON (runtime/portable/geometry). */
 	setenv("FFXI_NATIVE_GEOMETRY", "1", 0);
