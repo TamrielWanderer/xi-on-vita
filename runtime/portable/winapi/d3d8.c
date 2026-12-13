@@ -70,6 +70,7 @@ enum {
 	W_BUFDATA, /* what the game wrote into a vertex or index buffer (Buffer_Unlock) */
 	W_HOST, /* a host function, with bytes of its own (d3d8_host_call) */
 	W_FAST, /* a deferred call whose arguments (and what they point at, a little) are in the record itself */
+	W_HSET, /* a host setter or draw (d3d8_host_*), its words inside */
 };
 typedef struct WFast {
 	Shim fn;
@@ -82,6 +83,8 @@ typedef struct WHost {
 } WHost; /* (and its n bytes) */
 struct WBufData;
 static void buf_data(const struct WBufData *w);
+struct WHostSet;
+static void host_set_run(const struct WHostSet *h);
 
 typedef struct WCall {
 	Shim fn;
@@ -255,6 +258,9 @@ static void d3dw_run(uint32_t op, const void *body, uint32_t bytes)
 		c->fn(&fg);
 		break;
 	}
+	case W_HSET:
+		host_set_run((const struct WHostSet *)body);
+		break;
 	case W_HOST: {
 		const WHost *h = (const WHost *)body;
 
@@ -597,6 +603,10 @@ static int ws_on(void)
 	if (g_ws.on < 0) {
 		const char *e = getenv("FFXI_PROFILE");
 		g_ws.on = e && *e && *e != '0';
+		/* The worker's lines alone, without the shims' timing. */
+		e = getenv("FFXI_D3D_STATS");
+		if (e && *e == '1')
+			g_ws.on = 1;
 	}
 	return g_ws.on;
 }
@@ -3548,6 +3558,120 @@ static inline void host_sync_fs(void)
 		g_fs.base = g_dev.cur.base_vertex;
 		g_fs.vs = g_dev.cur.vs;
 	}
+}
+
+/*
+ * A host setter or draw (d3d8_host_*) from the game's thread with the worker
+ * on. It is recorded, and the worker runs it in order with the game's calls.
+ * Waiting for the worker at each one made the two threads take turns through
+ * the native character and shadow draws. What the game's thread follows of
+ * the state (g_fm, g_fxf, g_fs) is kept as the fronts keep it.
+ * FFXI_D3D_HOST_DEFER=0 waits as before, 1 turns it on off the Vita.
+ */
+enum {
+	HS_RS,
+	HS_TSS,
+	HS_TEXTURE,
+	HS_LIGHT,
+	HS_LIGHT_ENABLE,
+	HS_MATERIAL,
+	HS_TRANSFORM,
+	HS_STREAM,
+	HS_INDICES,
+	HS_VS,
+	HS_PS,
+	HS_DRAW_UP,
+};
+struct WHostSet {
+	uint32_t kind, a, b, c, d, n; /* n words follow */
+};
+
+static int host_defer_on(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_D3D_HOST_DEFER");
+#ifdef __vita__
+		on = !(e && *e == '0');
+#else
+		on = e && *e == '1';
+#endif
+	}
+	return on && g_w.threaded && !d3dw_on_worker();
+}
+
+/* 1 when the call was recorded, or known to change nothing. */
+static int host_defer(uint32_t kind, uint32_t a, uint32_t b, uint32_t c,
+		      uint32_t d, const uint32_t *w, uint32_t n)
+{
+	if (!host_defer_on())
+		return 0;
+	if (!g_dev.rec) {
+		uint32_t *v = NULL;
+		uint8_t *ok = NULL;
+		int i;
+
+		switch (kind) {
+		case HS_RS:
+			v = &g_fm.rs[a];
+			ok = &g_fm.rs_ok[a];
+			break;
+		case HS_TSS:
+			v = &g_fm.tss[a][b];
+			ok = &g_fm.tss_ok[a][b];
+			break;
+		case HS_TEXTURE:
+			v = &g_fm.tex[a];
+			ok = &g_fm.tex_ok[a];
+			break;
+		case HS_TRANSFORM:
+			i = xf_index(a);
+			memcpy(g_fxf[i], w, 64);
+			g_fxf_ok[i] = 1;
+			break;
+		case HS_STREAM:
+			g_fs.stream[a] = b;
+			g_fs.stride[a] = c;
+			break;
+		case HS_INDICES:
+			g_fs.ib = a;
+			g_fs.base = b;
+			break;
+		case HS_VS:
+			g_fs.vs = a;
+			break;
+		default:
+			break;
+		}
+		if (v) {
+			uint32_t want = kind == HS_TSS ? c : b;
+
+			if (*ok && *v == want)
+				return 1;
+			*v = want;
+			*ok = 1;
+		}
+	}
+	/* A DrawPrimitiveUP leaves stream 0 unset. */
+	if (kind == HS_DRAW_UP) {
+		g_fs.stream[0] = 0;
+		g_fs.stride[0] = 0;
+	}
+
+	struct WHostSet *h = (struct WHostSet *)d3dw_rec(
+		W_HSET, (uint32_t)sizeof(*h) + 4u * n);
+
+	h->kind = kind;
+	h->a = a;
+	h->b = b;
+	h->c = c;
+	h->d = d;
+	h->n = n;
+	if (n)
+		memcpy(h + 1, w, 4u * n);
+	d3dw_done();
+	return 1;
 }
 /* the game's own draws inside its zone walk and its character mesh draws (what the scene renderer leaves to the game)
  * don't send the batch out: told apart by where they return to (d3d8_world_ranges: the drawing functions' code).

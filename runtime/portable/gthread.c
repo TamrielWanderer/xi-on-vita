@@ -47,6 +47,8 @@ static GT_ALIGN64 uint32_t g_hungry;
 static GT_ALIGN64 uint64_t g_acquired_at;
 #ifdef __vita__
 static volatile uint32_t g_holder, g_takes; /* the stall log's */
+/* The game thread's waits for the lock while another thread had it. */
+static uint32_t g_game_waits_n, g_game_waits_us;
 #endif
 
 static inline uint32_t load32_sc(const uint32_t *p)
@@ -298,6 +300,9 @@ void gt_lock(void)
 
 	int game = gt_hold_log && is_game;
 	uint64_t g0 = game ? rt_monotonic_ns() : 0;
+#ifdef __vita__
+	const uint64_t v0 = is_game ? rt_monotonic_ns() : 0;
+#endif
 
 	if (game)
 		plat_atomic_add32(&g_game_waits, 1);
@@ -313,6 +318,10 @@ void gt_lock(void)
 	t_hold_in_ns = 0;
 #ifdef __vita__
 	g_holder = plat_thread_id(), g_takes++;
+	if (is_game) {
+		g_game_waits_n++;
+		g_game_waits_us += (uint32_t)((g_acquired_at - v0) / 1000u);
+	}
 #endif
 	if (!gt_hold_log)
 		return;
@@ -328,6 +337,12 @@ void gt_lock(void)
 }
 
 #ifdef __vita__
+void gt_game_lock_waits(uint32_t *n, uint32_t *us)
+{
+	*n = g_game_waits_n;
+	*us = g_game_waits_us;
+}
+
 void gt_progress(uint32_t *held, uint32_t *tid, uint32_t *held_ms,
 		 uint32_t *takes)
 {
@@ -400,7 +415,7 @@ int gt_is_game(void)
 	return t_quantum_ns == GAME_QUANTUM_NS;
 }
 
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(__vita__)
 
 /* Only the game thread writes these. 32-bit, so a reader sees whole values. */
 static uint32_t g_game_sleeps, g_game_slept_us, g_game_lock_us;

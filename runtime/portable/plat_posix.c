@@ -1211,6 +1211,10 @@ uint32_t plat_wii_files_writing(void)
 #endif
 void plat_sleep_us(uint32_t us)
 {
+#if defined(__vita__)
+	sceKernelDelayThread(us);
+	return;
+#endif
 	struct timespec t = { (time_t)(us / 1000000u),
 			      (long)(us % 1000000u) * 1000L };
 	while (nanosleep(&t, &t) != 0 && errno == EINTR) {

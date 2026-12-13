@@ -13,6 +13,8 @@ void d3d8_host_rs(uint32_t i, uint32_t v)
 {
 	if (i >= 256)
 		return;
+	if (host_defer(HS_RS, i, v, 0, 0, NULL, 0))
+		return;
 	host_sync_worker();
 	if (state_fast_ok() && g_dev.cur.rs[i] == v)
 		return;
@@ -26,6 +28,8 @@ void d3d8_host_rs(uint32_t i, uint32_t v)
 
 void d3d8_host_material(const uint32_t words[17])
 {
+	if (host_defer(HS_MATERIAL, 0, 0, 0, 0, words, 17))
+		return;
 	host_sync_worker();
 	if (state_fast_ok() && eq_68(g_dev.cur.mat, words))
 		return;
@@ -55,6 +59,8 @@ void d3d8_host_tss(uint32_t stage, uint32_t type, uint32_t v)
 {
 	if (stage >= 8 || type >= 32)
 		return;
+	if (host_defer(HS_TSS, stage, type, v, 0, NULL, 0))
+		return;
 	host_sync_worker();
 	if (state_fast_ok() && g_dev.cur.tss[stage][type] == v)
 		return;
@@ -69,6 +75,8 @@ void d3d8_host_tss(uint32_t stage, uint32_t type, uint32_t v)
 void d3d8_host_texture(uint32_t stage, uint32_t iface)
 {
 	if (stage >= 8)
+		return;
+	if (host_defer(HS_TEXTURE, stage, iface, 0, 0, NULL, 0))
 		return;
 	host_sync_worker();
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
@@ -103,6 +111,8 @@ void d3d8_host_light(uint32_t i, const uint32_t words[26])
 {
 	if (i >= MAX_LIGHTS)
 		return;
+	if (host_defer(HS_LIGHT, i, 0, 0, 0, words, 26))
+		return;
 	host_sync_worker();
 	if (state_fast_ok() && (int)i < g_light_top &&
 	    eq_104(g_dev.cur.light[i].v, words))
@@ -122,6 +132,8 @@ void d3d8_host_transform(uint32_t ts, const uint32_t words[16])
 
 	if (i < 0)
 		return;
+	if (host_defer(HS_TRANSFORM, ts, 0, 0, 0, words, 16))
+		return;
 	host_sync_worker();
 	if (state_fast_ok() && i < g_xf_top && eq_64(g_dev.cur.xf[i], words))
 		return;
@@ -139,6 +151,8 @@ void d3d8_host_transform(uint32_t ts, const uint32_t words[16])
 void d3d8_host_stream(uint32_t st, uint32_t vb, uint32_t stride)
 {
 	if (st >= NSTREAMS)
+		return;
+	if (host_defer(HS_STREAM, st, vb, stride, 0, NULL, 0))
 		return;
 	host_sync_worker();
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
@@ -161,6 +175,8 @@ void d3d8_host_stream(uint32_t st, uint32_t vb, uint32_t stride)
 
 void d3d8_host_indices(uint32_t ib, uint32_t base)
 {
+	if (host_defer(HS_INDICES, ib, base, 0, 0, NULL, 0))
+		return;
 	host_sync_worker();
 	if (state_fast_ok() && g_dev.cur.ib == ib &&
 	    g_dev.cur.base_vertex == base)
@@ -192,9 +208,18 @@ void d3d8_host_get_transform(uint32_t ts, uint32_t words[16])
 
 	if (i < 0)
 		return;
+	if (host_defer_on() && !g_dev.rec && g_fxf_ok[i]) {
+		memcpy(words, g_fxf[i], 64);
+		return;
+	}
 	host_sync_worker();
 	/* GetTransform reads the device's own, never a state block's */
 	memcpy(words, g_dev.cur.xf[i], 64);
+	/* The worker is idle, so the game's thread knows it from here on. */
+	if (host_defer_on() && !g_dev.rec) {
+		memcpy(g_fxf[i], words, 64);
+		g_fxf_ok[i] = 1;
+	}
 }
 
 uint32_t d3d8_host_zone_vb(uint32_t iface)
@@ -210,6 +235,18 @@ uint32_t d3d8_host_zone_vb(uint32_t iface)
 void d3d8_host_draw_up(uint32_t prim, uint32_t count, uint32_t data,
 		       uint32_t stride, uint32_t esp)
 {
+	const uint32_t bytes = prim_vertices(prim, count) * stride;
+
+	if (host_defer_on() && data && bytes && bytes <= D3DW_GUEST / 8) {
+		/* The characters' batch first, as before any other draw. */
+		FRONT_FLUSH();
+		/* The vertices go over too: the caller reuses its buffer. */
+		const uint32_t at = d3dw_guest(bytes);
+
+		memcpy(GUEST_PTR(at), GUEST_PTR(data), bytes);
+		host_defer(HS_DRAW_UP, prim, count, at, stride, NULL, 0);
+		return;
+	}
 	host_sync_worker();
 	zq_entry_hook();
 	if (esp)
@@ -226,6 +263,8 @@ void d3d8_set_up_trace(void (*fn)(uint32_t prim, uint32_t count, uint32_t data,
 
 void d3d8_host_vs(uint32_t handle)
 {
+	if (host_defer(HS_VS, handle, 0, 0, 0, NULL, 0))
+		return;
 	host_sync_worker();
 	Shader *sh = vs_of(handle);
 
@@ -283,6 +322,8 @@ void d3d8_host_light_enable(uint32_t i, int on)
 {
 	if (i >= MAX_LIGHTS)
 		return;
+	if (host_defer(HS_LIGHT_ENABLE, i, (uint32_t)(on != 0), 0, 0, NULL, 0))
+		return;
 	host_sync_worker();
 	if (state_fast_ok() && (int)i < g_light_top &&
 	    g_dev.cur.light[i].v[0] &&
@@ -327,6 +368,8 @@ void d3d8_host_light_enable(uint32_t i, int on)
 
 void d3d8_host_ps(uint32_t handle)
 {
+	if (host_defer(HS_PS, handle, 0, 0, 0, NULL, 0))
+		return;
 	host_sync_worker();
 	if (state_fast_ok() && g_dev.cur.ps == handle)
 		return;
@@ -344,6 +387,53 @@ void d3d8_host_ps(uint32_t handle)
 	s->ps = handle;
 	if (m)
 		m->ps = 1;
+}
+
+/* A recorded host setter or draw (host_defer), on the worker. */
+static void host_set_run(const struct WHostSet *h)
+{
+	const uint32_t *w = (const uint32_t *)(h + 1);
+
+	switch (h->kind) {
+	case HS_RS:
+		d3d8_host_rs(h->a, h->b);
+		break;
+	case HS_TSS:
+		d3d8_host_tss(h->a, h->b, h->c);
+		break;
+	case HS_TEXTURE:
+		d3d8_host_texture(h->a, h->b);
+		break;
+	case HS_LIGHT:
+		d3d8_host_light(h->a, w);
+		break;
+	case HS_LIGHT_ENABLE:
+		d3d8_host_light_enable(h->a, (int)h->b);
+		break;
+	case HS_MATERIAL:
+		d3d8_host_material(w);
+		break;
+	case HS_TRANSFORM:
+		d3d8_host_transform(h->a, w);
+		break;
+	case HS_STREAM:
+		d3d8_host_stream(h->a, h->b, h->c);
+		break;
+	case HS_INDICES:
+		d3d8_host_indices(h->a, h->b);
+		break;
+	case HS_VS:
+		d3d8_host_vs(h->a);
+		break;
+	case HS_PS:
+		d3d8_host_ps(h->a);
+		break;
+	case HS_DRAW_UP:
+		d3d8_host_draw_up(h->a, h->b, h->c, h->d, 0);
+		break;
+	default:
+		break;
+	}
 }
 
 void d3d8_host_draw(uint32_t prim, uint32_t start, uint32_t count)
@@ -1341,6 +1431,8 @@ int d3d8_shadow_cull_cop(uint32_t i, uint32_t out[4], uint32_t *other, int take)
 
 int d3d8_shadow_cull_exact(const char **why)
 {
+	/* It reads the device's state, which is the worker's while it runs. */
+	host_sync_worker();
 	const uint32_t *rs = g_dev.cur.rs;
 	const uint32_t *t0 = g_dev.cur.tss[0];
 	const char *w = NULL;

@@ -843,8 +843,9 @@ static void sh_GetSystemTimeAsFileTime(Guest *g)
  * FFXI_SLEEP1_US: Sleep(1) as that many microseconds instead. The game thread
  * polls its worker threads with Sleep(1) (0x100394b0), so a 1 ms OS sleep
  * stalls every frame even when the worker finishes in tens of microseconds.
- * Unset on desktop Linux, the game thread sleeps 50 us for the first few
- * back-to-back Sleep(1) calls and ramps up to 1 ms during sustained idle loops.
+ * Unset on desktop Linux and the Vita, the game thread sleeps 50 us for the
+ * first few back-to-back Sleep(1) calls and ramps up to 1 ms during sustained
+ * idle loops.
  * FFXI_SLEEP1_US=0 restores the 1 ms sleep.
  */
 static int32_t sleep1_env_us(void)
@@ -873,7 +874,7 @@ static void sh_Sleep(Guest *g)
 	/* The game thread's sleep, and its wait for the guest lock after. */
 	int game = gt_is_game();
 	uint64_t t0 = game ? rt_monotonic_ns() : 0, t1;
-#elif defined(__linux__) && !defined(__ANDROID__)
+#elif (defined(__linux__) && !defined(__ANDROID__)) || defined(__vita__)
 	static RT_TLS uint64_t t_sleep1_last;
 	static RT_TLS uint32_t t_sleep1_run;
 	int game = gt_is_game();
@@ -894,10 +895,15 @@ static void sh_Sleep(Guest *g)
 			auto_us = 200;
 	}
 #endif
+#ifdef __vita__
+	const uint64_t v0 = game ? rt_monotonic_ns() : 0;
+	uint64_t v1;
+#endif
 	gt_unlock();
 	if (ms == 1 && env_us > 0)
 		plat_sleep_us((uint32_t)env_us);
-#if defined(__linux__) && !defined(__ANDROID__) && !defined(FFXI_WII)
+#if ((defined(__linux__) && !defined(__ANDROID__)) || defined(__vita__)) && \
+	!defined(FFXI_WII)
 	else if (ms == 1 && auto_us)
 		plat_sleep_us(auto_us);
 #endif
@@ -908,11 +914,18 @@ static void sh_Sleep(Guest *g)
 #ifdef FFXI_WII
 	t1 = game ? rt_monotonic_ns() : 0;
 #endif
+#ifdef __vita__
+	v1 = game ? rt_monotonic_ns() : 0;
+#endif
 	gt_lock();
+#ifdef __vita__
+	if (game)
+		gt_game_sleep_note(v1 - v0, rt_monotonic_ns() - v1);
+#endif
 #ifdef FFXI_WII
 	if (game)
 		gt_game_sleep_note(t1 - t0, rt_monotonic_ns() - t1);
-#elif defined(__linux__) && !defined(__ANDROID__)
+#elif (defined(__linux__) && !defined(__ANDROID__)) || defined(__vita__)
 	if (ms == 1 && env_us < 0 && game)
 		t_sleep1_last = rt_monotonic_ns();
 #endif
