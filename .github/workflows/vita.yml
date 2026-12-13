@@ -46,13 +46,8 @@ jobs:
             python3 tools/build_vita.py host-check --build 2026-11-02
       - name: D3D worker disassembly (temporary)
         run: |
-          docker run --rm -v "$PWD":/src xi-vita sh -c '
-            arm-vita-eabi-gcc --version | head -1
-            o=$(find build/vita/obj -name "*winapi_d3d8.c.o" | head -1)
-            echo "$o"
-            arm-vita-eabi-nm "$o" | grep -E "d3dw_|calloc|malloc"
-            arm-vita-eabi-objdump -dr --no-show-raw-insn "$o" |
-              awk "/^[0-9a-f]+ <.*>:/{p=(\$0 ~ /d3dw_(rec|batch_get|start)/)} p"'
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src xi-vita \
+            python3 tools/tmp_d3dw_probe.py
       - name: Thread-local storage in the objects
         run: |
           docker run --rm -v "$PWD":/src xi-vita sh -c \
