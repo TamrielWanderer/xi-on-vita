@@ -898,6 +898,9 @@ static void sh_Sleep(Guest *g)
 #ifdef __vita__
 	const uint64_t v0 = game ? rt_monotonic_ns() : 0;
 	uint64_t v1;
+
+	if (!game)
+		gt_other_sleep_note(ms);
 #endif
 	gt_unlock();
 	if (ms == 1 && env_us > 0)

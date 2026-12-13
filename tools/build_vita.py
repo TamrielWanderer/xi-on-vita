@@ -469,9 +469,9 @@ def translation(a, build, bp):
     # RT_FAST_INDIRECT: the game's virtual calls look up their target
     # inline (guest.h), as on the desktop.
     warn = ['-w', '-DRT_LOCAL_BASE', '-DRT_FAST_INDIRECT']
-    # Each function names itself for the sampler (FFXI_VITA_SAMPLE).
-    # 2 also notes each function's caller.
-    fnprof = os.environ.get('XI_VITA_FNPROF', '2')
+    # 1: each function names itself for the sampler (FFXI_VITA_SAMPLE).
+    # 2 also notes each function's caller. Both slow the game.
+    fnprof = os.environ.get('XI_VITA_FNPROF', '0')
     if fnprof in ('1', '2'):
         warn.append('-DRT_FN_PROFILE')
     if fnprof == '2':

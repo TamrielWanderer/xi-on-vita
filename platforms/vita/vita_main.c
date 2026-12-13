@@ -223,6 +223,8 @@ static void progress_log(void)
 	uint32_t shut_us, yields, yield_us, late;
 	static uint32_t oholds_was, ohold_us_was;
 	uint32_t oholds, ohold_us;
+	static uint32_t osleeps_was[4];
+	uint32_t osleeps[4];
 	static uint32_t after_us_was;
 	uint32_t waits, wait_us, sleeps, slept_us, after_us;
 	uint32_t held, tid, held_ms, takes, head, tail, op, ops;
@@ -260,6 +262,14 @@ static void progress_log(void)
 		"[vita] other threads: held the guest lock %u ms in %u holds\n",
 		(unsigned int)((ohold_us - ohold_us_was) / 1000u),
 		(unsigned int)(oholds - oholds_was));
+	gt_other_sleeps(osleeps);
+	fprintf(stderr,
+		"[vita] other threads: Sleep calls of 0 ms %u, 1 ms %u, 2 to 9 ms %u, longer %u\n",
+		(unsigned int)(osleeps[0] - osleeps_was[0]),
+		(unsigned int)(osleeps[1] - osleeps_was[1]),
+		(unsigned int)(osleeps[2] - osleeps_was[2]),
+		(unsigned int)(osleeps[3] - osleeps_was[3]));
+	memcpy(osleeps_was, osleeps, sizeof(osleeps));
 	oholds_was = oholds;
 	ohold_us_was = ohold_us;
 	shut_us_was = shut_us;

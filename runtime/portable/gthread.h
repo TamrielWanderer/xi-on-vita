@@ -86,6 +86,12 @@ void gt_game_lock_waits(uint32_t *n, uint32_t *us);
  * given: such holds since the start and their length.
  */
 int gt_other_holds(uint32_t *n, uint32_t *us);
+/*
+ * Sleep calls by threads other than the game's since the start, by length:
+ * 0 ms, 1 ms, 2 to 9 ms, and longer. The caller holds the guest lock.
+ */
+void gt_other_sleep_note(uint32_t ms);
+void gt_other_sleeps(uint32_t n[4]);
 void gt_game_lock_detail(uint32_t *shut_us, uint32_t *yields,
 			 uint32_t *yield_us, uint32_t *late);
 /* Logs every guest thread: what the kernel says it waits on, and its shim. */

@@ -174,6 +174,11 @@ In `host64.log`, every 10 seconds:
 | `[vita] game thread: ... kept for a hungry thread ...` | How much of that wait the lock was free, and how its handovers went. |
 | `[vita] other threads: held the guest lock ...` | The time the game's other threads had the lock. |
 | `[vita] other threads' samples` | What those threads ran, as shares of all samples. |
+| `[vita] other threads: Sleep calls ...` | Their `Sleep` calls, by length. |
+
+The samples name shims and drawing steps only. To name the game's own
+functions too, build with `XI_VITA_FNPROF=2`. Every function then notes
+itself and its caller, which slows the game.
 
 ## Occlusion
 
