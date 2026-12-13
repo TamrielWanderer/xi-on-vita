@@ -43,7 +43,7 @@ void gt_unlock(void);
 int gt_holds(void);
 /* Whether this is the game's thread (the one that called gt_init). */
 int gt_is_game(void);
-#ifdef FFXI_WII
+#if defined(FFXI_WII) || defined(__vita__)
 /*
  * The game thread's Sleep calls since the start, in microseconds asleep and
  * waiting for the guest lock after. 32-bit: read differences. The loading
@@ -74,6 +74,8 @@ typedef struct GtHold {
  */
 void gt_progress(uint32_t *held, uint32_t *tid, uint32_t *held_ms,
 		 uint32_t *takes);
+/* The game thread's waits for the lock since the start. Read differences. */
+void gt_game_lock_waits(uint32_t *n, uint32_t *us);
 /* Logs every guest thread: what the kernel says it waits on, and its shim. */
 void gt_threads_log(void);
 #endif

@@ -148,8 +148,28 @@ from 16 to 19 fps, with stretches at 26 to 27.
 
 VitaSDK's GCC 15.2 compiled the worker's batch allocation to a batch of
 zeros, and the game hung on a black screen at its first Direct3D call.
-The port is built with `-fno-tree-pta`, which keeps the stores. The fix
-has not run on a console.
+The port is built with `-fno-tree-pta`, which keeps the stores. It runs
+on the console.
+
+The native character and shadow draws (`kzdraw`, `gxshadow`,
+`calclight`) set the device's state from the host. Each such call
+waited for the worker to finish, so the two threads took turns and the
+game's thread was idle about a fifth of the time. On the Vita these
+calls are now recorded like the game's own. This has not run on a
+console.
+
+| Setting | What |
+| --- | --- |
+| `FFXI_D3D_HOST_DEFER=0` | host calls wait for the worker, as before |
+| `FFXI_D3D_STATS=0` | no `[d3d8] worker:` lines |
+| `FFXI_SLEEP1_US=0` | the game thread's `Sleep(1)` sleeps a full millisecond |
+
+In `host64.log`, every 10 seconds:
+
+| Line | Meaning |
+| --- | --- |
+| `[d3d8] worker: ... syncs/frame, ... waited` | How often the game's thread waited for the worker, for how long, and in which calls. |
+| `[vita] game thread: waited ... slept ...` | Its waits for the guest lock and its `Sleep` calls. |
 
 ## Occlusion
 

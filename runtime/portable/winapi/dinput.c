@@ -1058,12 +1058,35 @@ static int g_xseen[4] = {
 }; /* connected at the last poll: -1 never polled */
 static int g_xinput_seen[4];
 
+#ifdef __vita__
+/*
+ * The game asks several times a frame and each read is about 20 SDL calls.
+ * A read is kept for 8 ms.
+ */
+static int xpad_read(uint32_t user, XPad *x)
+{
+	static XPad last[4];
+	static int ok[4];
+	static uint64_t at[4];
+	const uint64_t now = rt_monotonic_ns();
+
+	if (!at[user] || now - at[user] >= 8000000ull) {
+		ok[user] = input_xpad((int)user, &last[user]);
+		at[user] = now;
+	}
+	*x = last[user];
+	return ok[user];
+}
+#else
+#define xpad_read(user, x) input_xpad((int)(user), (x))
+#endif
+
 /* XInputGetState_(dwUserIndex, XINPUT_STATE* pState) */
 static void XI_GetState(Guest *g)
 {
 	uint32_t user = ARG(0), out = ARG(1);
 	XPad x;
-	int connected = user < 4 && input_xpad((int)user, &x);
+	int connected = user < 4 && xpad_read(user, &x);
 	if (user < 4 && connected != g_xseen[user]) {
 		rt_log("[recomp] xinput: pad %u %s\n", user,
 		       g_xseen[user] < 0 ?
