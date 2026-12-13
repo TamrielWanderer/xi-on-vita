@@ -162,6 +162,7 @@ console.
 | --- | --- |
 | `FFXI_D3D_HOST_DEFER=0` | host calls wait for the worker, as before |
 | `FFXI_D3D_STATS=0` | no `[d3d8] worker:` lines |
+| `FFXI_D3D_CHECK=N` | check the buffers every N frames (240 here, 0 off) |
 | `FFXI_SLEEP1_US=0` | the game thread's `Sleep(1)` sleeps a full millisecond |
 
 In `host64.log`, every 10 seconds:

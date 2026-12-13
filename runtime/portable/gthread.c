@@ -231,6 +231,17 @@ static void fifo_lock(void)
  */
 #define HUNGRY_NS 2000000ull
 
+/*
+ * How long the game thread spins for the lock before it sleeps. A sleeping
+ * Vita thread wakes about a millisecond late, which costs the game thread
+ * a tenth of its time. Its core has nothing else to run.
+ */
+#ifdef __vita__
+#define GAME_SPIN_NS 2000000ull
+#else
+#define GAME_SPIN_NS 0ull
+#endif
+
 static void bar_lock(int game)
 {
 	uint64_t w0 = 0;
@@ -260,7 +271,9 @@ static void bar_lock(int game)
 			hungry = 1;
 			plat_atomic_add32(&g_hungry, 1);
 		}
-		if (spin < 128 && gt_spin_yields())
+		if (game && now - w0 < GAME_SPIN_NS)
+			plat_pause();
+		else if (spin < 128 && gt_spin_yields())
 			plat_yield();
 		else if (spin < 256 && !gt_spin_yields())
 			plat_pause();
@@ -493,7 +506,7 @@ static void yield_if_due(void)
 		     ++spin) {
 			if (rt_monotonic_ns() - t0 > 1000000ull)
 				break;
-			if (spin < 256)
+			if (spin < 256 || (GAME_SPIN_NS && gt_is_game()))
 				plat_pause();
 			else
 				plat_wait32_ms(&g_seq, load32_sc(&g_seq), 1);
