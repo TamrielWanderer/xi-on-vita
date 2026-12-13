@@ -1105,7 +1105,6 @@ static void lod_pick(Guest *g)
 	 * The scene renderer may then take the instance. The light list and
 	 * moving flag are the walk's arguments.
 	 */
-#ifdef FFXI_WII
 	uint32_t model = scene_zone_pick(g->ecx, lod_pick_model(g->ecx, g->ebx),
 					 rd32(g->esp + 0x1d8),
 					 (int)rd32(g->esp + 0x1e0));
@@ -1114,11 +1113,6 @@ static void lod_pick(Guest *g)
 	if (gxworld_on())
 		model = gxworld_pick(g, model);
 	g->ebx = model;
-#else
-	g->ebx = scene_zone_pick(g->ecx, lod_pick_model(g->ecx, g->ebx),
-				 rd32(g->esp + 0x1d8),
-				 (int)rd32(g->esp + 0x1e0));
-#endif
 }
 
 static void lod_pick2(Guest *g)

@@ -198,6 +198,11 @@ static int env_int(const char *k, int def)
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #endif
 
+/* d3d8.c has the lit-vertex count and zone4 only in the Wii's builds. */
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
+#define GXW_WII 1
+#endif
+
 #ifdef HAVE_GXWORLD
 static inline float u2f(uint32_t u)
 {
@@ -344,6 +349,7 @@ static struct {
 
 static void dev_draw(uint32_t prim, uint32_t start, uint32_t count)
 {
+#ifdef GXW_WII
 	if (g_lodlog && !g_rec_to) {
 		const struct D3d8NativeBackend *be = d3d8_native_backend_get();
 		uint32_t d0 = 0, v0 = 0, d1 = 0, v1 = 0;
@@ -363,6 +369,7 @@ static void dev_draw(uint32_t prim, uint32_t start, uint32_t count)
 			g_lv.cpu_verts[g_lv_now] += v1 - v0;
 		return;
 	}
+#endif
 	if (g_rec_to)
 		/* (counted as the game's DrawPrimitive is: d3d8.c) */
 		rec_draw(g_rec_to, prim, start, count), dry_touch();
@@ -717,6 +724,7 @@ static void body(uint32_t mgr, uint32_t inst, uint32_t model, uint32_t list,
 	 * drawn). With the ways on, a model without a record (the cap, MEM2's
 	 * floor) is drawn by the whole path
 	 */
+#ifdef GXW_WII
 	const int ways = !g_rec_to && d3d8_zone4_ways_on();
 	const int trims = ways && d3d8_zone4_pkt_get() == 2;
 	struct ZpModel *zm = NULL;
@@ -734,6 +742,9 @@ static void body(uint32_t mgr, uint32_t inst, uint32_t model, uint32_t list,
 						   gxroom_low());
 		}
 	}
+#else
+	const int trims = 0;
+#endif
 	uint32_t sk = 0;
 
 	for (int32_t gi = 0; gi < ngroups; ++gi, grp += GROUP_SIZE) {
@@ -805,12 +816,17 @@ static void body(uint32_t mgr, uint32_t inst, uint32_t model, uint32_t list,
 			 * (f_1000cb20: one draw, its second target's gate
 			 * refused above)
 			 */
+#ifdef GXW_WII
 			if (g_rec_to ||
 			    !(ways ? d3d8_host_zone4_way(prim, count, zm, k) :
 				     d3d8_host_zone4_draw(prim, count)))
 				dev_draw(prim, 0, count);
 			else
 				++g_n.draws;
+#else
+			(void)k;
+			dev_draw(prim, 0, count);
+#endif
 			wr32(mgr + MGR_DRAWS, rd32(mgr + MGR_DRAWS) + 1);
 			wr32(mgr + MGR_PRIMS, rd32(mgr + MGR_PRIMS) + count);
 		}
@@ -821,8 +837,10 @@ static void body(uint32_t mgr, uint32_t inst, uint32_t model, uint32_t list,
 	 * same: another model at the address): the record made again at the
 	 * model's next instance, its ways for the new count
 	 */
+#ifdef GXW_WII
 	if (zm && sk != zm->nsub)
 		zp_model_forget(zm);
+#endif
 }
 
 /* why the instance is the game's (WHY_*), -1 none */

@@ -3581,6 +3581,7 @@ enum {
 	HS_VS,
 	HS_PS,
 	HS_DRAW_UP,
+	HS_DRAW,
 };
 struct WHostSet {
 	uint32_t kind, a, b, c, d, n; /* n words follow */
@@ -3602,6 +3603,8 @@ static int host_defer_on(void)
 }
 
 /* 1 when the call was recorded, or known to change nothing. */
+static void front_snapshot_streams(uint32_t first, uint32_t n);
+
 static int host_defer(uint32_t kind, uint32_t a, uint32_t b, uint32_t c,
 		      uint32_t d, const uint32_t *w, uint32_t n)
 {
@@ -10477,9 +10480,15 @@ void d3d8_draw_counts(uint64_t *draws, uint64_t *verts)
 	*draws = g_count_draws;
 	*verts = g_count_verts;
 }
+/* A host draw is a zone draw, as the game's from DrawBGModel is classed. */
 static void host_draw_enter(void)
 {
 	g_cap_esp = 0;
+	g_draw_zone = g_world_range[0][0] ? 1 : 0;
+	if (g_world_timing && g_draw_zone != g_world_timing)
+		gfx_world_time(0), g_world_timing = 0;
+	if (g_draw_zone && g_world_time_on && !g_world_timing)
+		gfx_world_time(g_draw_zone), g_world_timing = g_draw_zone;
 }
 static void zq_entry_hook(void)
 {
