@@ -55,6 +55,8 @@ static uint32_t g_game_yields, g_game_yield_late;
 /* gt_other_holds */
 static uint32_t g_game_tid, g_other_holds;
 static uint64_t g_other_hold_ns;
+/* gt_other_sleeps */
+static uint32_t g_other_sleeps[4];
 #endif
 
 static inline uint32_t load32_sc(const uint32_t *p)
@@ -380,6 +382,16 @@ void gt_game_lock_detail(uint32_t *shut_us, uint32_t *yields,
 	*yields = g_game_yields;
 	*yield_us = (uint32_t)(g_game_yield_ns / 1000u);
 	*late = g_game_yield_late;
+}
+
+void gt_other_sleep_note(uint32_t ms)
+{
+	g_other_sleeps[ms < 2 ? ms : ms < 10 ? 2 : 3]++;
+}
+
+void gt_other_sleeps(uint32_t n[4])
+{
+	memcpy(n, g_other_sleeps, sizeof(g_other_sleeps));
 }
 
 int gt_other_holds(uint32_t *n, uint32_t *us)
