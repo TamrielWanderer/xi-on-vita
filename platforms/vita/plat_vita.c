@@ -16,11 +16,14 @@
  */
 #include <pthread.h>
 #include <sched.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
+#include <psp2/kernel/cpu.h>
 #include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
 
 #include <kubridge.h>
 
@@ -28,11 +31,15 @@
 
 #define PAGE 0x1000u
 #define MB (1024u * 1024u)
-#define UNIT MB
-#define UNIT_PAGES (UNIT / PAGE)
+#define KB 1024u
+#define UNIT (g_unit)
+#define UNIT_PAGES (g_unit / PAGE)
+#define UNIT_MIN (64u * KB)
+#define UNIT_DEFAULT (256u * KB)
 #define HEADROOM (8u * MB) /* main memory commit leaves free */
-#define MAX_UNITS (0x20000000u / UNIT + 1u) /* 512 MB and gwin's guard */
-#define MAX_PAGES (MAX_UNITS * UNIT_PAGES)
+#define MAX_WINDOW (0x20000000u + MB) /* 512 MB and gwin's guard */
+#define MAX_UNITS (MAX_WINDOW / UNIT_MIN)
+#define MAX_PAGES (MAX_WINDOW / PAGE)
 #define HAS_VBASE 0x1u /* SceKernelAllocMemBlockKernelOpt.attr */
 
 /*
@@ -40,6 +47,14 @@
  * 0x81000000 up and the console has 365 MB to place, so these stay free.
  */
 static const uintptr_t g_bases[] = { 0xA0000000u, 0x98000000u };
+
+/*
+ * The window is backed one unit at a time, and a unit goes back to the
+ * system when its last page is decommitted. A unit with one page in use
+ * holds all of its memory, so a small unit wastes less.
+ * FFXI_VITA_UNIT_KB sets it: a power of two from 64 to 1024.
+ */
+static uint32_t g_unit = UNIT_DEFAULT;
 
 static unsigned char *g_base;
 static uint32_t g_pages;
@@ -78,13 +93,30 @@ static int base_works(uintptr_t base, uint32_t units)
 	return lo >= 0 && hi >= 0;
 }
 
+static void unit_from_env(void)
+{
+	const char *e = getenv("FFXI_VITA_UNIT_KB");
+	uint32_t kb = e ? (uint32_t)strtoul(e, NULL, 10) : 0;
+
+	if (kb >= UNIT_MIN / KB && kb <= MB / KB && !(kb & (kb - 1)))
+		g_unit = kb * KB;
+}
+
+unsigned int vita_unit_kb(void)
+{
+	return g_unit / KB;
+}
+
 void *vita_reserve(size_t size)
 {
-	size_t whole = (size + UNIT - 1) & ~(size_t)(UNIT - 1);
-	uint32_t units = (uint32_t)(whole / UNIT);
+	size_t whole;
+	uint32_t units;
 
-	if (g_base || !units || units > MAX_UNITS)
+	if (g_base || !size || size > MAX_WINDOW)
 		return NULL;
+	unit_from_env();
+	whole = (size + UNIT - 1) & ~(size_t)(UNIT - 1);
+	units = (uint32_t)(whole / UNIT);
 	for (size_t i = 0; i < sizeof(g_bases) / sizeof(g_bases[0]); ++i) {
 		if (!base_works(g_bases[i], units))
 			continue;
@@ -106,9 +138,43 @@ static int page_range(void *ptr, size_t size, uint32_t *lo, uint32_t *hi)
 	return *hi <= g_pages;
 }
 
+/* Commits that may use the headroom, while above zero. */
+static int g_use_headroom;
+
+void vita_commit_headroom(int use)
+{
+	__atomic_add_fetch(&g_use_headroom, use ? 1 : -1, __ATOMIC_SEQ_CST);
+}
+
+void vita_window_use(unsigned int *units_mb, unsigned int *pages_mb)
+{
+	uint32_t units = 0, pages = 0;
+
+	pthread_mutex_lock(&g_mem_lock);
+	for (uint32_t u = 0; u < g_pages / UNIT_PAGES; ++u) {
+		units += g_unit_pages[u] != 0;
+		pages += g_unit_pages[u];
+	}
+	pthread_mutex_unlock(&g_mem_lock);
+	*units_mb = (unsigned int)((uint64_t)units * UNIT / MB);
+	*pages_mb = pages / (MB / PAGE);
+}
+
+unsigned int vita_free_mb(void)
+{
+	SceKernelFreeMemorySizeInfo info;
+
+	memset(&info, 0, sizeof(info));
+	info.size = sizeof(info);
+	if (sceKernelGetFreeMemorySize(&info) < 0 || info.size_user < 0)
+		return 0;
+	return (unsigned int)((size_t)info.size_user / MB);
+}
+
 /*
  * Whether main memory can back the units the pages [lo, hi) need. The
- * headroom is what the C heap and new thread stacks can still take.
+ * headroom is what the C heap and new thread stacks can still take, so a
+ * thread's stack may use it (vita_commit_headroom).
  */
 static int have_room(uint32_t lo, uint32_t hi)
 {
@@ -123,7 +189,11 @@ static int have_room(uint32_t lo, uint32_t hi)
 	memset(&info, 0, sizeof(info));
 	info.size = sizeof(info);
 	return sceKernelGetFreeMemorySize(&info) >= 0 && info.size_user > 0 &&
-	       (size_t)info.size_user >= need + HEADROOM;
+	       (size_t)info.size_user >=
+		       need + (__atomic_load_n(&g_use_headroom,
+					       __ATOMIC_SEQ_CST) ?
+				       0 :
+				       HEADROOM);
 }
 
 static int commit_locked(uint32_t lo, uint32_t hi)
@@ -270,4 +340,41 @@ void vita_wake_all32(volatile uint32_t *addr)
 	pthread_mutex_lock(&g_wait_lock[b]);
 	pthread_cond_broadcast(&g_wait_cond[b]);
 	pthread_mutex_unlock(&g_wait_lock[b]);
+}
+
+/*
+ * The fourth core. The system keeps it for itself unless a plugin such as
+ * CapUnlocker lets applications use it. Each thread then asks for all four,
+ * since a new thread starts with the three user cores.
+ */
+static int g_cores_mask;
+
+void vita_cores_init(void)
+{
+	const char *e = getenv("FFXI_VITA_CORE4");
+	int all = SCE_KERNEL_CPU_MASK_USER_ALL | SCE_KERNEL_CPU_MASK_SYSTEM;
+	int r;
+
+	if (e && e[0] == '0') {
+		fprintf(stderr,
+			"[vita] fourth core: off (FFXI_VITA_CORE4=0)\n");
+		return;
+	}
+	r = sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), all);
+	if (r < 0) {
+		fprintf(stderr,
+			"[vita] fourth core: not available (%08x), three cores in use\n",
+			(unsigned int)r);
+		return;
+	}
+	g_cores_mask = all;
+	fprintf(stderr,
+		"[vita] fourth core: available, threads may use all four\n");
+}
+
+void vita_thread_cores(void)
+{
+	if (g_cores_mask)
+		sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),
+						     g_cores_mask);
 }

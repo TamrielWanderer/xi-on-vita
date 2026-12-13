@@ -42,6 +42,14 @@ static void d3dw_run(uint32_t op, const void *body,
 static void
 d3dw_after_sync(void); /* d3d8.c: the worker idle, on the game's thread */
 
+/* Where a wait is, for the Vita's sampler (thunk.c). */
+#ifdef __vita__
+#include "winapi/thunk.h"
+#define D3DW_AT(s) (rt_prof_at = (s))
+#else
+#define D3DW_AT(s) ((void)(s))
+#endif
+
 typedef struct D3dwRec {
 	uint32_t op,
 		size; /* size: this header and the body, a multiple of 16 */
@@ -100,6 +108,7 @@ static D3dwBatch *d3dw_batch_get(void)
 		b->n = 0, b->recs = 0;
 		return b;
 	}
+	D3DW_AT("worker record: new batch");
 	D3dwBatch *b = (D3dwBatch *)calloc(1, sizeof *b);
 	if (b) {
 		b->cap = D3DW_FLUSH_BYTES * 2;
@@ -169,8 +178,10 @@ static void d3dw_worker(void *arg)
 static volatile uint32_t g_w_log;
 static void d3dw_log_lock(void)
 {
-	while (plat_atomic_cas32(&g_w_log, 0, 1) != 0)
+	while (plat_atomic_cas32(&g_w_log, 0, 1) != 0) {
+		D3DW_AT("worker: wait for the log");
 		plat_wait32(&g_w_log, 1);
+	}
 }
 static void d3dw_log_unlock(void)
 {
@@ -187,6 +198,8 @@ static void d3dw_start(int can)
 	if (g_w.mode >= 0)
 		return;
 	const char *e = getenv("FFXI_D3D_WORKER");
+
+	D3DW_AT("worker start: mode");
 	g_w.mode = !e || !*e || *e == '0' ? 0 : !strcmp(e, "inline") ? 1 : 2;
 	g_w.front_tid = plat_thread_id();
 	if (g_w.mode && !can) {
@@ -195,6 +208,7 @@ static void d3dw_start(int can)
 		g_w.mode = 0;
 	}
 	if (g_w.mode) {
+		D3DW_AT("worker start: guest ring");
 		g_w.gbase = gheap_alloc(D3DW_GUEST, 0);
 		uint32_t sc = gheap_alloc(4096 + 64, 0);
 		g_w.scratch = sc ? sc + 16 :
@@ -209,6 +223,13 @@ static void d3dw_start(int can)
 		/* a core of its own (the Switch: core 2 - core 0 is the game's, core 1 the render thread's, and a thread there
          * runs until it waits, so one sharing the render thread's core took turns with it); FFXI_D3D_WORKER_CORE */
 		const char *ce = getenv("FFXI_D3D_WORKER_CORE");
+
+		/*
+		 * The first batch before the thread exists, so the two
+		 * never allocate at the same moment at the start.
+		 */
+		g_w.cur = d3dw_batch_get();
+		D3DW_AT("worker start: thread");
 		if (plat_thread_start_core(d3dw_worker, NULL,
 					   ce && *ce ? atoi(ce) : 2)) {
 			/*
@@ -216,6 +237,9 @@ static void d3dw_start(int can)
 			 * textures, which are guest heap blocks, while the
 			 * game's thread runs.
 			 */
+			D3DW_AT("worker start: thread made");
+			for (int i = 0; i < 1000 && !g_w.worker_tid; ++i)
+				plat_sleep_ms(1);
 			g_w.threaded = 1,
 			rt_set_log_lock(d3dw_log_lock, d3dw_log_unlock);
 			gheap_threaded();
@@ -225,13 +249,23 @@ static void d3dw_start(int can)
 			g_w.mode = 1;
 		}
 	}
+	D3DW_AT("worker start: log line");
 	fprintf(stderr, "[d3d8] the D3D calls %s\n",
 		g_w.mode == 2 ?
 			"run on a worker thread (FFXI_D3D_WORKER=1)" :
 		g_w.mode == 1 ?
 			"are recorded and run at once (FFXI_D3D_WORKER=inline)" :
 			"run as they always have");
+	D3DW_AT("worker start: done");
 }
+
+#ifdef __vita__
+/* For the Vita's progress log: batches sent and run, and records made. */
+void d3d8_worker_progress(uint32_t *sent, uint32_t *run, uint32_t *recs)
+{
+	*sent = g_w.head, *run = g_w.tail, *recs = (uint32_t)g_w.recs;
+}
+#endif
 
 static int d3dw_on_worker(void)
 {
@@ -249,6 +283,7 @@ static void d3dw_flush(void)
 		uint32_t t = g_w.tail;
 		if (g_w.head - t < D3DW_NSLOTS)
 			break;
+		D3DW_AT("worker: wait for a slot");
 		plat_wait32(&g_w.tail, t);
 	}
 	g_w.slots[g_w.head % D3DW_NSLOTS] = b;
@@ -272,6 +307,7 @@ static uint32_t d3dw_guest(uint32_t n)
 		if (g_w.gpos + skip + n - c <= D3DW_GUEST)
 			break;
 		d3dw_flush(); /* (what it waits for may not have gone over yet) */
+		D3DW_AT("worker: wait for ring room");
 		plat_wait32(&g_w.gcons, c);
 	}
 	g_w.gpos += skip;
@@ -290,13 +326,30 @@ static void *d3dw_rec(uint32_t op, uint32_t bytes)
 			op);
 		abort();
 	}
+	D3DW_AT("worker record: batch");
 	if (!g_w.cur)
 		g_w.cur = d3dw_batch_get();
+	D3DW_AT("worker record: room");
 	D3dwBatch *b = g_w.cur;
 	size_t size = D3DW_ALIGN16(sizeof(D3dwRec) + bytes);
+
+	if (!b->p || !b->cap || b->n > b->cap) {
+		/*
+		 * Seen on the Vita: the first batch came back from
+		 * d3dw_batch_get with every field zero.
+		 */
+		fprintf(stderr,
+			"[d3d8] worker: batch %p lost its data (%p, %u of %u used); made again\n",
+			(void *)b, (void *)b->p, (unsigned int)b->n,
+			(unsigned int)b->cap);
+		g_w.cur = NULL;
+		b = g_w.cur = d3dw_batch_get();
+	}
 	if (b->n + size > b->cap) {
+		D3DW_AT("worker record: grow");
 		while (b->n + size > b->cap)
 			b->cap *= 2;
+		D3DW_AT("worker record: realloc");
 		uint8_t *p = (uint8_t *)realloc(b->p, b->cap);
 		if (!p) {
 			fprintf(stderr,
@@ -312,6 +365,7 @@ static void *d3dw_rec(uint32_t op, uint32_t bytes)
 	b->n += size;
 	b->recs++;
 	g_w.recs++, g_w.bytes += size;
+	D3DW_AT("worker record: body");
 	return r + 1;
 }
 
@@ -322,6 +376,8 @@ static void *d3dw_rec(uint32_t op, uint32_t bytes)
 static void d3dw_done(void)
 {
 	D3dwBatch *b = g_w.cur;
+
+	D3DW_AT("worker record: done");
 	if (g_w.gend_pending)
 		((D3dwRec *)(b->p + g_w.last))->gend = g_w.gend_pending,
 				    g_w.gend_pending = 0;
@@ -353,6 +409,7 @@ static int d3dw_sync(void)
 			break;
 		if (!waited)
 			waited = 1, t0 = rt_monotonic_ns();
+		D3DW_AT("worker: wait for it to finish");
 		plat_wait32(&g_w.tail, t);
 	}
 	if (waited)

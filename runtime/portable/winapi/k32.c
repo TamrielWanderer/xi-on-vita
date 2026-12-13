@@ -251,6 +251,30 @@ static void sh_HeapAlloc(Guest *g)
 	p = gheap_alloc(ARG(2), (ARG(1) & HEAP_ZERO_MEMORY) != 0);
 	memsites_leave();
 	RET(p, 3);
+#elif defined(__vita__)
+	/*
+	 * At start the game asks for a 218 MB pool and settles for 90 MB when
+	 * that fails. The big one can succeed here and leaves nothing for the
+	 * rest, so a block over the limit is refused (FFXI_VITA_BLOCK_MB).
+	 */
+	static uint32_t limit, logged;
+	uint32_t size = ARG(2), p;
+
+	if (!limit) {
+		const char *e = getenv("FFXI_VITA_BLOCK_MB");
+
+		limit = (e && atoi(e) > 0 ? (uint32_t)atoi(e) : 128u) << 20;
+	}
+	if (size > limit) {
+		fprintf(stderr, "[vita] refused a %u MB block\n",
+			(unsigned int)(size >> 20));
+		RET(0, 3);
+	}
+	p = gheap_alloc(size, (ARG(1) & HEAP_ZERO_MEMORY) != 0);
+	if (size >= (8u << 20) && logged < 24 && ++logged)
+		fprintf(stderr, "[vita] a %u MB block: %s\n",
+			(unsigned int)(size >> 20), p ? "given" : "failed");
+	RET(p, 3);
 #else
 	RET(gheap_alloc(ARG(2), (ARG(1) & HEAP_ZERO_MEMORY) != 0), 3);
 #endif

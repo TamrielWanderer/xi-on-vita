@@ -1,0 +1,65 @@
+/* Toasts (toast.js), on the desktop and phone pages. Each page sets --toast-top. */
+.toasts {
+  position: fixed; z-index: 100; top: var(--toast-top, 60px); left: 50%; transform: translateX(-50%);
+  width: min(440px, calc(100vw - 24px)); display: flex; flex-direction: column; pointer-events: none;
+}
+.toast { pointer-events: auto; animation: toast-in .42s cubic-bezier(.2, 1.25, .35, 1) both; }
+.toast-card {
+  position: relative; overflow: hidden; margin-bottom: 8px; display: flex; align-items: flex-start; gap: 10px;
+  padding: 11px 10px 12px 12px; border-radius: 12px; font: 13px/1.4 var(--sans, system-ui); color: var(--text, #f2f5f8);
+  background: rgba(28, 34, 43, .9); border: 1px solid rgba(255, 255, 255, .12);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .45), 0 2px 6px rgba(0, 0, 0, .25);
+  backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4);
+}
+.toast.error .toast-card { background: rgba(58, 22, 26, .92); border-color: rgba(255, 107, 107, .35); }
+.toast.ok .toast-card { border-color: rgba(95, 211, 141, .35); }
+.toast-icon { flex: none; width: 20px; height: 20px; margin-top: -1px; color: var(--blue, #7cc0ec); }
+.toast.error .toast-icon { color: var(--red, #ff6b6b); }
+.toast.ok .toast-icon { color: var(--green, #5fd38d); }
+.toast-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.toast.error .toast-icon svg, .toast.ok .toast-icon svg { animation: toast-icon .5s .12s cubic-bezier(.3, 1.6, .5, 1) both; }
+.toast-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; user-select: text; overflow-wrap: anywhere; }
+.toast-title { font-weight: 600; }
+.toast-text { white-space: pre-line; }
+.toast.error .toast-text { color: #ffd2cf; }
+.toast-more {
+  align-self: flex-start; margin-top: 2px; padding: 0; border: none; background: none; cursor: pointer;
+  color: var(--blue, #7cc0ec); font: 600 12px var(--sans, system-ui);
+}
+.toast-detail {
+  margin: 2px 0 0; max-height: 200px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, .3);
+  font: 11px/1.45 var(--mono, ui-monospace, monospace); white-space: pre-wrap; color: #ffd2cf;
+}
+.toast-close {
+  flex: none; width: 24px; height: 24px; margin: -3px -2px 0 0; border: none; border-radius: 6px; padding: 0;
+  display: grid; place-items: center; cursor: pointer; background: transparent; color: var(--dim, #9aa5b0);
+  transition: background .15s, color .15s;
+}
+.toast-close:hover { background: rgba(255, 255, 255, .1); color: var(--text, #f2f5f8); }
+.toast-close svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+/* how long it has left; paused while the pointer is on it or its details are open */
+.toast-timer {
+  position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; transform-origin: left;
+  background: currentColor; color: var(--blue, #7cc0ec); opacity: .55; animation: toast-time var(--ms, 5s) linear both;
+}
+.toast.error .toast-timer { color: var(--red, #ff6b6b); }
+.toast.ok .toast-timer { color: var(--green, #5fd38d); }
+.toast:hover .toast-timer, .toast.held .toast-timer { animation-play-state: paused; }
+.toast.held .toast-timer { opacity: 0; }
+.toast.nudge .toast-card { animation: toast-bump .32s cubic-bezier(.3, 1.6, .5, 1); }
+.toast.error.nudge .toast-card { animation: toast-shake .4s cubic-bezier(.36, .07, .19, .97); }
+
+@keyframes toast-in { from { opacity: 0; transform: translateY(-16px) scale(.94); } }
+@keyframes toast-time { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@keyframes toast-icon { from { transform: scale(.4) rotate(-30deg); opacity: 0; } }
+@keyframes toast-bump { 40% { transform: scale(1.035); } }
+@keyframes toast-shake {
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast, .toast-card, .toast-icon svg { animation: none !important; }
+  /* the timer is what dismisses a toast, so it keeps its time */
+  .toasts .toast-timer { animation-duration: var(--ms, 5s) !important; }
+}

@@ -1,0 +1,102 @@
+/* The account setup, a step at a time (wizard.js). Reuses style.css's card, button, port and dot styles. */
+.wizard-card { width: 600px; height: min(640px, calc(100vh - 80px)); display: flex; flex-direction: column; }
+.wz-head { padding: 18px 22px 12px; display: flex; flex-direction: column; gap: 14px; border-bottom: 1px solid rgba(255,255,255,.07); }
+.wz-steps { display: flex; gap: 4px; }
+.wz-dot {
+  flex: 1; display: flex; align-items: center; gap: 7px; padding: 6px 8px; border: none; border-radius: 7px;
+  background: none; color: var(--faint); font: 12px var(--sans); cursor: pointer; text-align: left; min-width: 0;
+}
+.wz-dot .n {
+  flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  border: 1px solid rgba(255,255,255,.2); font: 600 11px var(--sans);
+}
+.wz-dot .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wz-dot:hover:not(:disabled) { background: rgba(255,255,255,.05); color: var(--text); }
+.wz-dot.done { color: var(--soft); }
+.wz-dot.done .n { border-color: transparent; background: rgba(255,255,255,.14); }
+.wz-dot.on { color: var(--text); }
+.wz-dot.on .n { border-color: transparent; background: var(--action); color: #fff; }
+.wz-dot:disabled { cursor: default; opacity: .5; }
+
+.wz-body { flex: 1; overflow: auto; padding: 20px 22px; }
+.wz-step { display: flex; flex-direction: column; gap: 14px; }
+.wz-step[hidden], .wz-fields[hidden] { display: none; }
+.wz-step h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.wz-help { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dim); }
+.wz-hint { border: none; background: none; padding: 0; color: var(--blue); font: 12px var(--sans); cursor: pointer; }
+.wz-hint:hover { text-decoration: underline; }
+.wz-hint-text {
+  margin: 0; padding: 10px 12px; border-radius: 8px; background: rgba(255,255,255,.05);
+  font-size: 12px; line-height: 1.55; color: var(--soft);
+}
+.wz-need { margin: 0; font-size: 12px; color: var(--amber); }
+
+.wz-choices { display: grid; gap: 8px; }
+.wz-choices.two { grid-template-columns: 1fr 1fr; }
+.wz-choice {
+  display: flex; flex-direction: column; gap: 3px; padding: 11px 14px; border-radius: 10px; text-align: left; cursor: pointer;
+  background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.08); color: var(--text); font: 13px var(--sans);
+}
+.wz-choice b { font-weight: 600; }
+.wz-choice span { font-size: 12px; color: var(--dim); line-height: 1.4; }
+.wz-choice:hover { border-color: rgba(255,255,255,.2); }
+.wz-choice.on { border-color: var(--blue); background: rgba(80,140,230,.12); }
+
+.wz-fields { display: flex; flex-direction: column; gap: 10px; }
+.wz-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--soft); }
+/* the settings' control height (style.css .set-ctl): inputs and buttons 36px */
+.wz-field input, .wizard-card .ports input {
+  height: 36px; padding: 0 12px; border-radius: 8px; background: rgba(0,0,0,.3); border: 1px solid rgba(255,255,255,.12);
+  color: var(--text); font: 13px var(--sans); min-width: 0;
+}
+.wz-field input.mono, .wizard-card .ports input { font: 13px var(--mono); }
+.wz-field input:hover, .wizard-card .ports input:hover { border-color: rgba(255,255,255,.22); }
+.wz-field input:focus-visible, .wizard-card .ports input:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.wizard-card .button { height: 36px; padding: 0 16px; border-radius: 8px; }
+.wz-label { font-size: 12px; color: var(--soft); }
+.wz-radio, .wz-check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; cursor: pointer; line-height: 1.4; }
+.wz-radio input, .wz-check input { margin-top: 3px; accent-color: var(--blue); }
+.wz-indent { display: flex; flex-direction: column; gap: 8px; margin-left: 22px; }
+.wz-indent[hidden] { display: none; }
+.wz-more { font-size: 12px; color: var(--soft); display: flex; flex-direction: column; gap: 8px; }
+.wz-more summary { cursor: pointer; color: var(--dim); }
+.wz-more[open] { gap: 10px; }
+.wz-more .ports { margin: 8px 0 0; grid-template-columns: repeat(4, 1fr); }
+.wz-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.wz-games { display: flex; flex-direction: column; gap: 6px; }
+.wz-game {
+  display: flex; flex-direction: column; gap: 4px; padding: 9px 12px; border-radius: 9px; text-align: left; cursor: pointer;
+  background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.08); color: var(--text); min-width: 0;
+}
+/* a long path keeps its end in view: cut on the left, its own text left to right */
+.wz-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; min-width: 0; }
+.wz-path > span { direction: ltr; unicode-bidi: embed; }
+.wz-game .wz-path { font-size: 12px; }
+.wz-game .found { font-size: 11px; color: var(--dim); display: flex; align-items: center; gap: 6px; }
+.wz-game:hover { border-color: rgba(255,255,255,.2); }
+.wz-game.on { border-color: var(--blue); background: rgba(80,140,230,.12); }
+.wz-state { margin: 0; font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+.wz-state.bad { color: var(--red); }
+
+.wz-dats { display: flex; flex-direction: column; gap: 6px; }
+.wz-dat { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; background: rgba(0,0,0,.22); min-width: 0; }
+.wz-dat .n { font: 600 11px var(--mono); color: var(--faint); }
+.wz-dat .wz-path { flex: 1; font-size: 12px; }
+.wz-dat .link:disabled { opacity: .3; cursor: default; }
+
+.wz-summary { margin: 0; display: flex; flex-direction: column; }
+.wz-summary > div { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+.wz-summary dt { font-size: 12px; color: var(--dim); }
+.wz-summary dd { margin: 0; display: flex; gap: 10px; align-items: baseline; font-size: 13px; min-width: 0; }
+.wz-summary .v { flex: 1; overflow-wrap: anywhere; }
+.wz-summary .link { font-size: 12px; flex: none; }
+.wz-tools { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
+.wz-tools[hidden] { display: none; }
+.wz-tools .wz-label { width: 132px; }
+.wz-tools .found { display: flex; align-items: center; gap: 6px; font-size: 12px; flex: 1; min-width: 0; }
+#edit-order .button:disabled { opacity: .4; cursor: default; }
+#edit-order[hidden] { display: none; }
+
+.wz-foot { display: flex; align-items: center; gap: 8px; padding: 14px 22px; border-top: 1px solid rgba(255,255,255,.07); }
+.wz-foot [hidden] { display: none; }

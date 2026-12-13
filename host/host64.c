@@ -250,7 +250,8 @@ extern const RtModule rt_module_ffxi; /* recomp.py --module ffxi */
 
 #if defined(FFXI_WRAP_PROBE_TEST) && !defined(FFXI_ANDROID_VULKAN)
 /*
- * FFXiMain 2025-11-12's occlusion test of a screen rectangle (0x1006c110).
+ * FFXiMain's occlusion test of a screen rectangle (0x1006c110 in 2025-11-12,
+ * 0x1006c300 in 2026-11-02).
  * Its eighth argument is 0 for the sun flare's test, at the sky's depth
  * (d3d8_probe_test). FFXI_PROBE_DRAW=1 leaves it as the game draws it.
  */
@@ -270,8 +271,9 @@ static void probe_hooks_init(void)
 		0x7c, 0x24, 0x2c, 0x89, 0x4c, 0x24, 0x14, 0xd9
 	}; /* its first bytes */
 	const char *keep = getenv("FFXI_PROBE_DRAW");
-	int ok = FFXI_WRAP_PROBE_TEST == 0x1006c110u && !rt_wrap_probe_test &&
-		 !(keep && keep[0] == '1');
+	int ok = (FFXI_WRAP_PROBE_TEST == 0x1006c110u ||
+		  FFXI_WRAP_PROBE_TEST == 0x1006c300u) &&
+		 !rt_wrap_probe_test && !(keep && keep[0] == '1');
 	for (int i = 0; ok && i < 16; ++i)
 		ok = rd8(FFXI_WRAP_PROBE_TEST + RD + i) == entry[i];
 	if (ok)
@@ -279,6 +281,32 @@ static void probe_hooks_init(void)
 	rt_log("[recomp] d3d8: characters' occlusion probes %s\n",
 	       ok ? "answered without drawing" :
 		    "drawn as the game draws them");
+#elif defined(__vita__)
+	/*
+	 * This build's metadata has no wrap for the occlusion test. Where
+	 * its first bytes are is logged, so the wrap can be added.
+	 */
+	static const uint8_t entry[16] = { 0x83, 0xec, 0x18, 0x53, 0x55, 0x56,
+					   0x57, 0x8b, 0x7c, 0x24, 0x2c, 0x89,
+					   0x4c, 0x24, 0x14, 0xd9 };
+	int found = 0;
+
+	for (uint32_t a = 0x10001000u; a < 0x10400000u && found < 4; ++a) {
+		if (!(a & 0xfffu) && !gwin_is_committed(a + RD)) {
+			a += 0xfffu;
+			continue;
+		}
+		if (rd8(a + RD) != entry[0] ||
+		    ((a + 15u) & ~0xfffu) != (a & ~0xfffu))
+			continue;
+		if (!memcmp(GUEST_PTR(a + RD), entry, sizeof(entry))) {
+			rt_log("[recomp] d3d8: the occlusion test's first bytes are at %08x\n",
+			       a);
+			found++;
+		}
+	}
+	if (!found)
+		rt_log("[recomp] d3d8: the occlusion test's first bytes were not found\n");
 #endif
 }
 
@@ -1330,6 +1358,9 @@ static void setup_cull_prime(void)
 #ifdef FFXI_WII
 #include "ps2limits.inc"
 #else
+#ifdef __vita__
+#include "ps2vita.inc"
+#endif
 #include "gxshadow.inc"
 #endif
 
@@ -1499,6 +1530,26 @@ static float fx_peek(const char *key, float def)
  * FFXI_WORLD_SIZE=<w>x<h> (or <n> for a square) sets another size, and
  * FFXI_WORLD_SIZE=config keeps the settings file's.
  */
+#ifdef __vita__
+/*
+ * The Vita has one screen size. A saved settings file can hold another,
+ * since Config > Display saves what it is given. The game would then draw
+ * several times the pixels for a 960x544 screen.
+ */
+static void vita_screen(void)
+{
+	static const char KEY[] =
+		"HKEY_LOCAL_MACHINE\\SOFTWARE\\PlayOnlineUS\\SquareEnix\\FinalFantasyXI";
+
+	reg_override_dword(KEY, "0001", 960);
+	reg_override_dword(KEY, "0002", 544);
+	reg_override_dword(KEY, "0037", 960);
+	reg_override_dword(KEY, "0038", 544);
+	/* Windowed, as vita.reg sets it: one screen, no mode change. */
+	reg_override_dword(KEY, "0034", 1);
+}
+#endif
+
 static void world_size(void)
 {
 	static const char KEY[] =
@@ -1515,6 +1566,9 @@ static void world_size(void)
 	}
 	if (!reg_get_dword(KEY, "0001", &w) || !reg_get_dword(KEY, "0002", &h))
 		w = h = 0;
+#ifdef __vita__
+	w = 960, h = 544; /* vita_screen's */
+#endif
 	if (env && *env) {
 		if (sscanf(env, "%ux%u", &bw, &bh) < 2)
 			bh = bw = (uint32_t)strtoul(env, NULL, 10);
@@ -1930,6 +1984,9 @@ static void present_hook(void)
 	uipkt_frame();
 	envfast_frame();
 	gxshadow_frame();
+#ifdef __vita__
+	dispobj_frame();
+#endif
 #ifdef FFXI_WII
 	gxzone_frame();
 	dispobj_frame();
@@ -2966,6 +3023,9 @@ int main(int argc, char **argv)
 		g_switch_menu_h = (int)v[5]; /* switch_fit keeps them */
 	}
 #endif
+#ifdef __vita__
+	vita_screen();
+#endif
 #if !defined(FFXI_WII) && !defined(__SWITCH__)
 	world_size(); /* after display_fit_start, which sizes a phone */
 #endif
@@ -3159,6 +3219,9 @@ int main(int argc, char **argv)
 #ifdef FFXI_WII
 	setup_ps2_heap();
 #else
+#ifdef __vita__
+	vita_ps2_setup();
+#endif
 	gxshadow_setup();
 #endif
 	cexi_init(cexi, game);

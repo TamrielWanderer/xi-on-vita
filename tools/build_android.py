@@ -55,6 +55,7 @@ CXX = CC.replace('-clang.cmd', '-clang++.cmd') if WINDOWS else CC + '++'
 AR = str(TC / 'llvm-ar') + ('.exe' if WINDOWS else '')
 STRIP = str(TC / 'llvm-strip') + ('.exe' if WINDOWS else '')
 ADB = SDK / 'platform-tools' / ('adb.exe' if WINDOWS else 'adb')
+NO_GAME = '--no-game' in sys.argv
 OUT = Path(os.environ.get('XI_ANDROID_BUILD_DIR', str(ROOT / 'build/android'))).resolve()
 FLAGS = [
     '-O2',
@@ -375,11 +376,12 @@ def game_kit(game_objs, libmain, device, device_objs, host_flags, sdl_lib):
                 digest.update(str(f.relative_to(OUT)).encode() + b'\0' + f.read_bytes())
     (kit / 'kit.id').write_text(digest.hexdigest()[:16] + '\n')
     all_objs = [o for objs in game_objs.values() for o in objs] + list(device_objs)
-    run(
-        [CC, '-shared', '-Wl,--no-undefined', '-Wl,-soname,libgame.so', '-Wl,-z,max-page-size=16384', '-o', OUT / 'libgame.so']
-        + all_objs
-        + [libmain, sdl_lib, '-lvulkan', '-landroid', '-llog', '-ldl', '-lm']
-    )
+    if not NO_GAME:  # without the game the stub has none of the functions the host sources call
+        run(
+            [CC, '-shared', '-Wl,--no-undefined', '-Wl,-soname,libgame.so', '-Wl,-z,max-page-size=16384', '-o', OUT / 'libgame.so']
+            + all_objs
+            + [libmain, sdl_lib, '-lvulkan', '-landroid', '-llog', '-ldl', '-lm']
+        )
     llvm = Path(paths.toolchain('android-llvm')) / 'android/bin/llvm'
     if llvm.is_file():  # the phone's compiler (LLVM's multi-call driver, cross-built for Android)
         shutil.copyfile(llvm, OUT / 'lib_llvm.so')
@@ -476,7 +478,15 @@ def main():
         action='store_true',
         help='host: libmain.so without the game, and the kit the phone builds libgame.so from (BuildActivity)',
     )
+    ap.add_argument(
+        '--no-game',
+        action='store_true',
+        help='host, with --split-game: no game files here (CI). The kit is built from the newest build\'s metadata and a stub '
+        'translation; libgame.so is not linked',
+    )
     a = ap.parse_args()
+    if a.no_game:
+        a.split_game = True
     if a.target == 'install':
         if not a.device:
             ap.error('install needs --device (a serial from adb devices)')
@@ -531,8 +541,12 @@ def main():
         )
         run([CXX, '-Wl,-z,max-page-size=16384', '-static-libstdc++', '-o', OUT / (a.test + '_test')] + objs + link)
         return
-    configuration = android_translation.android_build(build.BUILD)
-    android_translation.generate(configuration)
+    if a.no_game:
+        configuration = android_translation.stub_build()
+        android_translation.stub_generate()
+    else:
+        configuration = android_translation.android_build(build.BUILD)
+        android_translation.generate(configuration)
     build.BUILD = configuration
     build.BUILD_H = str(OUT / 'generated/build.h')
     build.write_build_h()

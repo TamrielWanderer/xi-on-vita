@@ -1,0 +1,8 @@
+#!/bin/bash
+# makensis, as Tauri's bundler calls it, run in the xi-launcher-nsis image (tools/nsis/Dockerfile).
+# Tauri gives absolute paths under $HOME (the project, its NSIS plugins in ~/Library/Caches/tauri),
+# so $HOME is mounted at the same path, and the current folder too when it is elsewhere.
+set -e
+mounts=(-v "$HOME:$HOME")
+case "$PWD" in "$HOME"/*) ;; *) mounts+=(-v "$PWD:$PWD") ;; esac
+exec docker run --rm -i "${mounts[@]}" -w "$PWD" xi-launcher-nsis "$@"

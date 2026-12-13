@@ -12,6 +12,7 @@
 #ifdef __vita__
 #include <psp2/kernel/threadmgr.h>
 
+#include "plat_vita.h"
 #include "winapi/kobj.h"
 #endif
 #if defined(__APPLE__) || defined(__linux__)
@@ -580,12 +581,38 @@ GThread *gt_self(void)
 #ifdef FFXI_WII
 	memsites_label("guest thread stacks and TEBs");
 #endif
+#ifdef __vita__
+	/*
+	 * Committed pages are real memory here. The first thread is the
+	 * game's and gets its whole stack. Every later one gets the top
+	 * megabyte, which is what Windows gives a thread, and a deeper use
+	 * faults.
+	 */
+	static int made;
+	uint32_t used = made++ ? GT_STACK_TOP : GT_STACK_SIZE;
+	uint32_t stack = gwin_reserve(0, GT_STACK_SIZE);
+	int reserved = stack != 0;
+	unsigned int free_mb = vita_free_mb();
+
+	vita_commit_headroom(1);
+	if (stack && !gwin_commit(stack + GT_STACK_SIZE - used, used)) {
+		gwin_release(stack);
+		stack = 0;
+	}
+	vita_commit_headroom(0);
+#else
 	uint32_t stack = gwin_alloc(GT_STACK_SIZE);
+#endif
 	uint32_t teb = gheap_alloc(0x1000, 1);
 #ifdef FFXI_WII
 	memsites_label(NULL);
 #endif
 	if (!t || !stack || !teb) {
+#ifdef __vita__
+		rt_log("[vita] thread %d: record %d, stack %d (address space %d), block %d, main memory %u MB free\n",
+		       made, t != NULL, stack != 0, reserved, teb != 0,
+		       free_mb);
+#endif
 		rt_log("[recomp] out of memory creating a guest thread\n");
 		fflush(NULL);
 		abort();
@@ -596,7 +623,11 @@ GThread *gt_self(void)
 	t->tid = plat_thread_id();
 	wr32(teb + 0x00, 0xFFFFFFFFu); /* SEH chain: empty */
 	wr32(teb + 0x04, t->stack_hi); /* stack base */
+#ifdef __vita__
+	wr32(teb + 0x08, t->stack_hi - used); /* stack limit */
+#else
 	wr32(teb + 0x08, t->stack_lo); /* stack limit */
+#endif
 	wr32(teb + 0x18, teb); /* self */
 	wr32(teb + 0x20, 0x1000); /* process id, as the guest sees it */
 	wr32(teb + 0x24, t->tid); /* thread id */

@@ -8,6 +8,8 @@ on:
   pull_request:
     paths:
       - 'platforms/vita/**'
+      - 'runtime/portable/**'
+      - 'host/**'
       - 'tools/build_vita.py'
       - 'tools/vita_toolchain.py'
       - '.github/workflows/vita.yml'
@@ -41,7 +43,7 @@ jobs:
       - name: Host compile check
         run: |
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src xi-vita \
-            python3 tools/build_vita.py host-check
+            python3 tools/build_vita.py host-check --build 2026-11-02
       - name: D3D worker disassembly (temporary)
         run: |
           docker run --rm -v "$PWD":/src xi-vita sh -c '

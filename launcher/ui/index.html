@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XI on Anything</title>
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="wizard.css">
+  <link rel="stylesheet" href="toast.css">
+</head>
+<body>
+  <div id="wall"></div>
+  <div class="shade"></div>
+
+  <!-- the title row, drawn by the window (no native frame): on macOS the window's own buttons sit at
+       its left (titleBarStyle Overlay); elsewhere ours sit at its right -->
+  <header class="titlebar" data-tauri-drag-region>
+    <span id="brand" class="brand" data-tauri-drag-region>XI on Anything</span>
+    <nav class="pills">
+      <button id="update-pill" class="pill on" hidden></button>
+      <button id="settings-pill" class="pill" hidden>Settings</button>
+      <button id="addons-pill" class="pill">Addons</button>
+      <button id="phone-pill" class="pill" hidden>Phone</button>
+    </nav>
+    <div class="window-controls">
+      <button id="win-min" title="Minimise"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
+      <button id="win-max" title="Maximise"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button>
+      <button id="win-close" class="close" title="Close"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button>
+    </div>
+  </header>
+
+  <!-- mods: the selected account's pivots, the overlays in its folders of overlays, each on or off -->
+  <aside id="pivots" class="glass pivots" hidden>
+    <span class="pivots-title">Mods</span>
+    <div id="pivot-list" class="pivot-list"></div>
+  </aside>
+
+  <!-- home: pick an account, as the Mac login screen does -->
+  <main id="home">
+    <div id="avatars" class="avatars"></div>
+    <div class="who">
+      <span class="acct-name"><span id="acct-label" class="acct-label"></span><button id="acct-edit" class="acct-edit" title="Edit this account" hidden><svg viewBox="0 0 16 16"><path d="M11.2 2.3l2.5 2.5-8.2 8.2-3.1.6.6-3.1z M9.6 3.9l2.5 2.5"/></svg></button></span>
+      <span class="acct-meta"><span id="acct-kind" class="tag"></span><span id="acct-sub" class="mono"></span></span>
+    </div>
+
+    <div id="no-accounts" class="stack" hidden>
+      <button id="first-account" class="glass-button">Add an account<span class="arrow">→</span></button>
+      <span class="hint">Phoenix XI, CatsEyeXI or a private server</span>
+    </div>
+
+    <form id="phase-select" class="stack" hidden>
+      <div id="ask-passwords" class="ask" hidden>
+        <input id="ask-password" type="password" autocomplete="current-password">
+        <input id="ask-second-password" type="password" autocomplete="off" placeholder="Second password">
+      </div>
+      <button type="submit" class="glass-button">Sign in<span class="arrow">→</span></button>
+      <span id="select-hint" class="hint"></span>
+    </form>
+
+    <form id="phase-otp" class="stack" hidden>
+      <label class="otp">
+        <span class="otp-box"></span><span class="otp-box"></span><span class="otp-box"></span>
+        <span class="otp-box"></span><span class="otp-box"></span><span class="otp-box"></span>
+        <input id="otp-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+      </label>
+      <span id="otp-hint" class="hint light"></span>
+      <div class="row-links"><button type="button" id="otp-cancel" class="link dim">Cancel</button><button type="submit" class="link strong">Verify</button></div>
+    </form>
+
+    <div id="phase-busy" class="glass busy" hidden>
+      <span class="busy-head"><span id="busy-title" class="strong"></span><span id="busy-right" class="mono dim"></span></span>
+      <div id="busy-plain" class="bar"><div class="indeterminate"></div></div>
+      <div id="busy-update" class="update-bars" hidden>
+        <div class="bar-row"><span class="bar-label">Checking files</span><span id="check-count" class="mono dim"></span></div>
+        <div class="bar"><div id="check-bar"></div></div>
+        <div class="bar-row"><span class="bar-label">Updating files</span><span id="update-count" class="mono dim"></span></div>
+        <div class="bar"><div id="update-bar"></div></div>
+      </div>
+      <span id="busy-line" class="small dim"></span>
+    </div>
+
+    <div id="phase-ready" class="stack" hidden>
+      <button id="play" class="play-button">Play<span class="arrow">→</span></button>
+      <span class="hint"><span id="ready-line"></span><span>·</span><button id="sign-out" class="link">Sign out</button></span>
+    </div>
+
+  </main>
+
+  <!-- the selected account's look: its portrait and its background, each in a dialog of its own -->
+  <div id="look-tools" class="look-tools" hidden>
+    <button id="portrait-tool" class="icon-button" title="Portrait" aria-label="Choose a portrait"><svg viewBox="0 0 20 20"><circle cx="10" cy="7" r="3.2"/><path d="M3.8 17c.6-3.4 3.1-5.2 6.2-5.2s5.6 1.8 6.2 5.2"/></svg></button>
+    <button id="wallpaper-tool" class="icon-button" title="Background" aria-label="Choose a background"><svg viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="12" rx="2"/><circle cx="7" cy="8.2" r="1.4"/><path d="M3 14.5l4.2-3.6 3 2.4 3-2.8 4.3 3.9"/></svg></button>
+  </div>
+
+  <!-- an account card's right-click menu -->
+  <div id="acct-menu" class="glass acct-menu" role="menu" hidden>
+    <button data-op="edit" role="menuitem">Edit account…</button>
+    <button data-op="portrait" role="menuitem">Change portrait…</button>
+    <div class="menu-rule"></div>
+    <button data-op="earlier" role="menuitem">Move left</button>
+    <button data-op="later" role="menuitem">Move right</button>
+    <div class="menu-rule"></div>
+    <button data-op="delete" role="menuitem" class="danger">Delete…</button>
+  </div>
+
+  <footer class="statusbar mono">
+    <span class="status"><span id="status-dot" class="dot dot-ok"></span><span id="status-text"></span></span>
+    <span id="status-right" class="right"></span>
+  </footer>
+
+  <!-- sheets -->
+  <div id="sheet" class="sheet" hidden>
+
+
+    <!-- setting up an account, a step at a time (wizard.js): adding one, or changing one -->
+    <form id="sheet-wizard" class="card wizard-card" hidden autocomplete="off">
+      <div class="wz-head">
+        <span id="wz-title" class="card-title"></span>
+        <nav id="wz-steps" class="wz-steps"></nav>
+      </div>
+      <div class="wz-body">
+
+        <!-- 1: what kind of account, and where it connects -->
+        <section class="wz-step" data-step="server">
+          <h2>Where do you play?</h2>
+          <div class="wz-choices" id="wz-kinds">
+            <button type="button" class="wz-choice" data-kind="phoenix"><b>Phoenix XI</b><span>A free, community-run server. Make an account on its website first.</span></button>
+            <button type="button" class="wz-choice" data-kind="cexi"><b>CatsEyeXI</b><span>A free, community-run server with its own items and story. Make an account on its website first.</span></button>
+            <button type="button" class="wz-choice" data-kind="lsb"><b>Another private server</b><span>Any other community server, or one you run yourself. You'll need its address.</span></button>
+          </div>
+          <div class="wz-fields" data-for="lsb phoenix cexi">
+            <label class="wz-field">Server address<input name="server" class="mono" placeholder="play.example.com or 192.168.1.20" spellcheck="false"></label>
+            <p class="wz-help">The name or number the server's website gives you to connect to.</p>
+            <details data-for="lsb" class="wz-more">
+              <summary>Different port numbers?</summary>
+              <p class="wz-help">Only if the server says it uses ports other than the usual ones. Leave a box empty for the usual one.</p>
+              <div class="ports">
+                <label>Sign-in<input name="auth_port" type="number" min="0" max="65535" placeholder="54231" class="mono"></label>
+                <label>Game data<input name="data_port" type="number" min="0" max="65535" placeholder="54230" class="mono"></label>
+                <label>Character list<input name="view_port" type="number" min="0" max="65535" placeholder="54001" class="mono"></label>
+                <label>Profile server<input name="profile_port" type="number" min="0" max="65535" placeholder="51220" class="mono"></label>
+              </div>
+            </details>
+          </div>
+          <!-- the provider's step 1 fields (its xi-wizard-server template) go here -->
+          <div id="wz-prov-server"></div>
+        </section>
+
+        <!-- 2: signing in -->
+        <section class="wz-step" data-step="signin">
+          <h2>Your sign-in</h2>
+          <div class="wz-fields" data-for="lsb phoenix cexi">
+            <label class="wz-field">Username<input name="login_lsb" class="mono" spellcheck="false" autocomplete="off"></label>
+            <label class="wz-field">Password<input name="password_lsb" type="password" class="mono"></label>
+            <label class="wz-check"><input type="checkbox" name="otp_lsb"> My account asks for a code from an authenticator app</label>
+          </div>
+          <!-- the provider's sign-in fields (its xi-wizard-signin template) go here -->
+          <div id="wz-prov-signin"></div>
+          <label class="wz-check"><input type="checkbox" name="save_password"> Remember my passwords on this computer</label>
+          <p class="wz-help" id="keychain-note"></p>
+          <label class="wz-field"><span>Name on the card <span class="dim">(optional)</span></span><input name="name" placeholder="e.g. Main, or your character's name"></label>
+        </section>
+
+        <!-- 3: the game's files -->
+        <section class="wz-step" data-step="game">
+          <h2>The game's files</h2>
+          <p class="wz-help">The launcher plays FINAL FANTASY XI from a copy of the Windows game on this computer.</p>
+          <div class="wz-choices two">
+            <button type="button" class="wz-choice" data-game="install"><b>Install from Square Enix</b><span id="wz-install-size">Download the game (about 15 GB with updates) and set it up.</span></button>
+            <button type="button" class="wz-choice" data-game="locate"><b>Locate game files</b><span>Use a copy that's already on this computer.</span></button>
+          </div>
+          <div class="wz-fields" data-for-game="install">
+            <p class="wz-help" id="wz-install-where"></p>
+            <div class="wz-row"><button type="button" id="wz-download" class="button primary">Download and install</button><button type="button" id="wz-from-installer" class="button">I already downloaded the installer…</button></div>
+          </div>
+          <div class="wz-fields" data-for-game="locate">
+            <div id="wz-games" class="wz-games"></div>
+            <div class="wz-row"><button type="button" id="wz-browse" class="button">Browse…</button><span id="wz-searching" class="note"></span></div>
+            <p class="wz-help">Pick the "FINAL FANTASY XI" folder, the one with FFXiMain.dll in it.</p>
+          </div>
+          <p id="wz-game-state" class="wz-state"></p>
+        </section>
+
+        <!-- 4: DAT overlays -->
+        <section class="wz-step" data-step="mods">
+          <h2>Need any DAT overlays?</h2>
+          <p class="wz-help">Optional. Some servers and mods come with folders of game files that change how the game looks or reads: new maps, sharper textures, a server's own items.
+            <button type="button" class="wz-hint" data-hint="dats">What's this?</button></p>
+          <p class="wz-hint-text" id="hint-dats" hidden>These are DAT overlays, used the way XIPivot uses them: each folder holds replacement copies of some of the game's DAT files, and the game reads those instead of its own. Nothing in the game folder is changed, and taking a folder off the list puts things back. If two folders change the same file, the one higher in the list wins. A folder of several overlays (XIPivot's DATs folder) works too; turn each one on or off from the Mods box on the main screen.</p>
+          <p class="wz-need" id="wz-dats-need" hidden></p>
+          <div id="wz-dats" class="wz-dats"></div>
+          <div class="wz-row"><button type="button" id="wz-add-dats" class="button">Add a folder…</button></div>
+        </section>
+
+        <!-- 5: everything, to check before saving -->
+        <section class="wz-step" data-step="summary">
+          <h2 id="wz-summary-title">Ready to go</h2>
+          <dl id="wz-summary" class="wz-summary"></dl>
+          <div id="wz-account-tools" class="wz-tools">
+            <div class="wz-row"><span class="wz-label">Game engine</span><span id="client-found" class="found"><span class="dot"></span><span></span></span><button type="button" id="install-client" class="button">Install</button></div>
+            <div class="wz-row" id="edit-order"><span class="wz-label">Position</span><button type="button" id="edit-earlier" class="button">← Earlier</button><button type="button" id="edit-later" class="button">Later →</button><span id="edit-place" class="note"></span></div>
+          </div>
+        </section>
+      </div>
+      <div class="wz-foot">
+        <button type="button" id="edit-delete" class="button danger">Delete account</button>
+        <span class="grow"></span>
+        <button type="button" id="wz-cancel" class="button">Cancel</button>
+        <button type="button" id="wz-back" class="button">Back</button>
+        <button type="submit" id="wz-next" class="button primary">Next</button>
+      </div>
+    </form>
+
+    <!-- the game's own settings, for every account: a section at a time, each row with its default -->
+    <section id="sheet-settings" class="card settings-card" hidden>
+      <div class="card-head"><span class="card-title">Settings</span><span class="dim small">The game's own settings, for every account. Used from the next Play.</span><button class="link done">Done</button></div>
+      <div class="settings-body">
+        <nav id="settings-nav" class="settings-nav"></nav>
+        <form id="game-form" class="settings-pane" autocomplete="off"></form>
+      </div>
+      <div class="settings-foot">
+        <span id="settings-note" class="note grow"></span>
+        <button type="button" id="section-defaults" class="button">Reset this section</button>
+        <button type="button" id="game-defaults" class="button">Reset all</button>
+      </div>
+    </section>
+
+    <!-- the selected account's portrait: on the sign-in screen -->
+    <section id="sheet-portrait" class="card picker-card" hidden>
+      <div class="card-head"><span class="card-title">Portrait</span><span id="portrait-acct" class="dim small"></span><button class="link done">Done</button></div>
+      <div id="portrait-picker" class="portrait-picker"></div>
+      <span id="portrait-note" class="card-foot note"></span>
+    </section>
+
+    <!-- the selected account's background: the picture behind this window -->
+    <section id="sheet-wallpaper" class="card picker-card" hidden>
+      <div class="card-head"><span class="card-title">Background</span><span id="wallpaper-acct" class="dim small"></span><button class="link done">Done</button></div>
+      <div id="wallpaper-picker" class="wall-picker"></div>
+      <span class="card-foot note">Saved per account: the picture behind this window while the account is selected.</span>
+    </section>
+
+    <!-- addons: Ashita's and Windower's registries, the launcher's list of popular ones, and .zip
+         files or folders dropped on the sheet (addons.rs) -->
+    <section id="sheet-addons" class="card addons-card" hidden>
+      <div class="card-head"><span class="card-title">Addons</span><span id="addons-sub" class="dim small">Lua addons for the game; plugins (DLLs) don't run on it.</span><button class="link done">Done</button></div>
+      <div class="addons-bar">
+        <div class="segmented addons-kinds"><button data-kind="ashita">Ashita</button><button data-kind="windower">Windower</button><button data-kind="xi">XI on Anything</button></div>
+      </div>
+      <div class="addons-bar">
+        <input id="addons-search" placeholder="Search addons" spellcheck="false">
+        <div class="segmented"><button data-show="installed">Installed</button><button data-show="popular">Popular</button><button data-show="all">All</button><button data-show="updates">Updates</button></div>
+      </div>
+      <div id="addon-list" class="addon-list"></div>
+      <div id="addons-drop" class="addons-drop" hidden><span>Drop to install</span><span class="dim small">A .zip from GitHub or a release, or an addon's folder</span></div>
+      <div class="addons-foot">
+        <span id="addons-status" class="note grow"></span>
+        <button id="addons-file" class="button" title="Or drop a .zip or folder anywhere on this sheet">Install from file…</button>
+        <button id="addons-update-all" class="button" hidden>Update all</button>
+        <button id="addons-check" class="button">Check for updates</button>
+      </div>
+    </section>
+
+    <!-- the game on an iPhone or iPad (phone.rs) or an Android device (android.rs), built and installed from this computer -->
+    <section id="sheet-phone" class="card phone-card" hidden>
+      <div class="card-head"><span class="card-title" id="phone-title">iPhone and iPad</span><span class="dim small">Built on this computer from your own game, then installed on your device.</span><button class="link done">Done</button></div>
+      <div id="phone-kinds" class="phone-kinds" role="tablist">
+        <button type="button" class="phone-kind" data-kind="ios" role="tab">iPhone and iPad</button>
+        <button type="button" class="phone-kind" data-kind="android" role="tab">Android</button>
+      </div>
+      <div id="phone-checks" class="phone-checks"></div>
+      <div id="phone-state" class="phone-state" hidden></div>
+      <div id="phone-done" class="phone-done" hidden></div>
+      <div class="phone-form">
+        <label class="field">Device<select id="phone-device"></select></label>
+        <label class="field ios-only">App id<input id="phone-bundle" class="mono" spellcheck="false" list="phone-bundles" placeholder="the one your Apple account signs"><datalist id="phone-bundles"></datalist></label>
+        <div class="field android-only">Wireless debugging<span class="path-row"><input id="phone-wifi-addr" class="mono grow" spellcheck="false" placeholder="address the phone shows, 192.168.1.20:37155"><input id="phone-wifi-code" class="mono code" spellcheck="false" inputmode="numeric" placeholder="pairing code"><button type="button" id="phone-pair" class="button">Pair</button></span></div>
+        <span class="note android-only">Optional, instead of a cable (Android 11 or later): on the phone, Developer options &gt; Wireless debugging &gt; Pair device with pairing code, then type its address and code here.</span>
+        <label class="field android-only" id="phone-location-row">Game location<select id="phone-location"></select></label>
+        <span class="note android-only" id="phone-location-note">Where Copy game files puts the game. Internal storage or an SD card keeps it when the app is removed, and file managers see it; the app asks for All files access the first time it opens, to read it there.</span>
+        <div class="field">Sign in as<span class="path-row"><select id="phone-account" class="grow"></select><button type="button" id="phone-send" class="button">Send to phone</button></span></div>
+        <span class="note ios-only">Sends the account and the passwords this launcher saved for it; the app puts them in the phone's keychain the next time it opens, and you won't type them there.</span>
+        <span class="note android-only">Sends the account and the passwords this launcher saved for it, into the app's private files; the next time it opens, it keeps them encrypted with a key in the phone's Android Keystore, and you won't type them there.</span>
+        <span class="note ios-only">A free Apple account signs only an app id of its own (com.yourname.xionanything, say): make it once in Xcode with your device connected. Its apps run for 7 days between installs.</span>
+        <span class="note android-only">Each build is signed with your own key, made at the first build: back up its folder (Your signing key, above). An update installs only with that key; without it, the app and its game files would have to be removed first.</span>
+      </div>
+      <div id="phone-progress" class="phone-progress" hidden>
+        <div class="bar-row"><span id="phone-step"></span><span id="phone-pct"></span></div>
+        <div class="bar"><div id="phone-bar"></div></div>
+        <span id="phone-detail" class="note mono"></span>
+      </div>
+      <div class="addons-foot">
+        <span id="phone-note" class="note grow"></span>
+        <button id="phone-refresh" class="button">Check again</button>
+        <button id="phone-sync" class="button" title="Copies only the files that changed since the phone's version, from this Mac's up-to-date install" hidden>Update game files</button>
+        <button id="phone-addons" class="button" title="The enabled addons of the account under Sign in as, and its list of what loads: no rebuild">Copy addons</button>
+        <button id="phone-copy" class="button" title="The account's game folder (and the folders that go with it) into the app, once: after that the phone updates them itself" hidden>Copy game files</button>
+        <button id="phone-install" class="button primary">Build and install</button>
+      </div>
+    </section>
+
+  </div>
+
+  <script src="toast.js"></script>
+  <script src="pad.js"></script>
+  <script src="settings-data.js"></script>
+  <script src="provider.js"></script>
+  <script src="main.js"></script>
+  <script src="wizard.js"></script>
+</body>
+</html>

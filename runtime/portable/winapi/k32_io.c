@@ -217,6 +217,16 @@ static void sh_GlobalMemoryStatus(Guest *g)
 		avail = total > gs.committed ? total - gs.committed : 0;
 	}
 #endif
+#ifdef __vita__
+	{
+		static uint32_t logged;
+
+		if (logged < 8 && ++logged)
+			fprintf(stderr,
+				"[vita] the game asked for memory: %u MB free\n",
+				(unsigned int)(avail >> 20));
+	}
+#endif
 	uint32_t p = ARG(0);
 	uint32_t t = total > 0x7FFFFFFFu ? 0x7FFFFFFFu : (uint32_t)total,
 		 a = avail > t ? t : (uint32_t)avail;

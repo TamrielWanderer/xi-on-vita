@@ -60,19 +60,24 @@ platforms share is in [docs/platforms](docs/platforms/README.md).
 ## PS Vita port status
 
 This fork adds a PS Vita port. It is in testing and is not ready to play.
-Status as of 2026-12-11, on a PCH-1006 with firmware 3.60 HENkaku and a
-LandSandBoat server on the local network:
+Status as of 2026-12-12, on a PCH-1006 with firmware 3.65 HENkaku and a
+LandSandBoat server on the local network. The console was formatted and
+moved up from firmware 3.60. The CAPUnlocker plugin is installed, so the
+game can use the fourth core.
 
 | Area | Status |
 | --- | --- |
 | Build | The VPK builds on a PC with VitaSDK. You supply your own game files. Nothing from Square Enix is in this repo or in CI. |
 | Start and sign-in | Works: title screen, sign-in, character select. |
 | In the world | Works: running around, changing zones and fighting. |
-| Graphics | The GXM renderer draws the world, characters and menus. Characters are skinned on NEON. A few effects are still missing (depth bias, region clip). |
-| Speed | About 11 to 15 fps in the open world, up to 40 in menus and quiet spots, about 6 in heavy scenes. The goal is 30. |
+| Crowds | The PS2 client's limits are in: at most 15 characters drawn, only the nearest actors kept active, off-screen characters not animated, and effects thinned when frames get long. |
+| Graphics | The GXM renderer draws the world, characters and menus. Characters are skinned on NEON, or on the GPU with `FFXI_SCENE_CHARS=1` in `run.args`, which works on the console. A few effects are still missing (depth bias, region clip). |
+| Speed | About 14 fps in the open world, up from about 11. With the second drawing thread the median is about 19, with stretches at 26 to 27. The airship slowdown is fixed. The game's logic thread, on one core, is the limit now. The goal is 30. |
 | Sound | Title music plays. Sound in the world is not confirmed yet. |
-| Stability | The game hung now and then. A fix for lost thread wake-ups is in and has held for two runs. It needs more runs to confirm. |
-| Second core for drawing | Can be switched on with `FFXI_D3D_WORKER=1` in `run.args`. Not tested yet. |
+| Game data | The game files can be stored compressed with no loss: about 7.8 GB, down from about 15 GB. Loading is slower than with a plain copy. |
+| Screen | Locked to the Vita's 960x544. |
+| Memory | The out-of-memory crashes are fixed. New threads have room to start, the game's data pool is smaller, and memory lost to fragmentation fell from about 51 MB to 10 to 20 MB. Changing zones no longer crashes. |
+| Second core for drawing | `FFXI_D3D_WORKER=1` in `run.args` runs on the console. The newest build adds a guard against a race at startup. That build is not tested yet. |
 
 > [!NOTE]
 > Testing is held back by storage problems on the test console. The memory
@@ -80,6 +85,20 @@ LandSandBoat server on the local network:
 > folders and forced a format and a fresh copy of the game data. The port now
 > refuses to change anything in the game's `ROM` and `sound` folders and logs
 > every file it changes, to rule itself out as the cause.
+>
+> Copy the game to the card with `robocopy`. This is a must. Earlier copies
+> made other ways left the card damaged. `robocopy` copies one file at a
+> time, keeps a log, never deletes anything on the card and can be run
+> again if it stops. Change the drive letters to match your PC:
+>
+> ```
+> robocopy "D:\VitaPort\data\xi-on-anything" "E:\data\xi-on-anything" /E /FFT /R:3 /W:5 /NP /NDL /NFL /TEE /LOG:"D:\VitaPort\robocopy.log"
+> ```
+>
+> The source is the folder that `build_vita.py setup` writes. Use Safely
+> Remove in Windows before you leave VitaShell's USB mode.
+>
+> We are also testing compressed game files, to put less data on the card.
 
 ## Graphics options
 

@@ -34,6 +34,7 @@
 #include "plat_vita.h"
 #include "../../runtime/portable/gfx/gfx_queue.h"
 #include "../../runtime/portable/gthread.h"
+#include "../../runtime/portable/winapi/d3d8.h"
 #include "../../runtime/portable/winapi/thunk.h"
 
 int xi_host_main(int argc, char **argv);
@@ -47,7 +48,11 @@ int main(int argc, char **argv);
  * The C heap: the host, SDL, mbedtls and the renderer. The game's own
  * memory is not in it (plat_vita.c).
  */
-unsigned int _newlib_heap_size_user = 64 * MB;
+/*
+ * The C heap is taken whole at start and is lost to the guest. The most
+ * seen in use is 25 MB.
+ */
+unsigned int _newlib_heap_size_user = 40 * MB;
 unsigned int sceUserMainThreadStackSize = 2 * MB;
 
 /*
@@ -176,6 +181,7 @@ static void progress_log(void)
 {
 	static uint32_t calls_was, takes_was, ops_was, stalls, lines;
 	uint32_t held, tid, held_ms, takes, head, tail, op, ops;
+	uint32_t wsent, wrun, wrecs;
 	uint32_t calls = thunk_calls;
 	const char *last = thunk_last;
 
@@ -188,6 +194,12 @@ static void progress_log(void)
 		(unsigned int)tid, (unsigned int)held_ms,
 		(unsigned int)(ops - ops_was), (unsigned int)tail,
 		(unsigned int)head, (unsigned int)op);
+	d3d8_worker_progress(&wsent, &wrun, &wrecs);
+	if (wrecs)
+		fprintf(stderr,
+			"[vita] the D3D worker: %u records, batches %u sent, %u run\n",
+			(unsigned int)wrecs, (unsigned int)wsent,
+			(unsigned int)wrun);
 	if (vita_wait_missed)
 		fprintf(stderr, "[vita] %u waits ended with no wake seen\n",
 			(unsigned int)vita_wait_missed);
@@ -223,6 +235,14 @@ static void *mem_log(void *arg)
 			(unsigned int)th.status, (unsigned int)th.waitType,
 			(unsigned int)th.waitId,
 			(unsigned int)(th.runClocks / 1000));
+		{
+			unsigned int units, pages;
+
+			vita_window_use(&units, &pages);
+			fprintf(stderr,
+				"[vita] guest window: %u MB of main memory holds %u MB of pages, in %u KB units\n",
+				units, pages, vita_unit_kb());
+		}
 		progress_log();
 		sample_log();
 		sceKernelDelayThread(10 * 1000 * 1000);
@@ -402,6 +422,11 @@ int main(int argc, char **argv)
 
 	args[n++] = argc > 0 && argv[0] ? argv[0] : (char *)"xi-on-anything";
 	n += read_args(APP_DIR "/run.args", args + n, MAX_ARGS - 20 - n);
+	/* After run.args, which may turn the fourth core off. */
+	vita_cores_init();
+	fprintf(stderr, "[vita] clocks: CPU %d MHz, bus %d MHz, GPU %d MHz\n",
+		scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
+		scePowerGetGpuClockFrequency());
 
 	/*
 	 * 30 frames a second unless run.args sets a rate. With frame delta
@@ -461,6 +486,8 @@ int main(int argc, char **argv)
 	/* Character skinning on NEON (runtime/portable/geometry). */
 	setenv("FFXI_NATIVE_GEOMETRY", "1", 0);
 	setenv("FFXI_VITA_SAMPLE", "1", 0);
+	/* Memory and progress every 10 seconds; the sampler logs with it. */
+	setenv("FFXI_VITA_MEMLOG", "1", 0);
 	args[n] = NULL;
 
 	fprintf(stderr, "[vita] host64 with %d arguments:", n - 1);

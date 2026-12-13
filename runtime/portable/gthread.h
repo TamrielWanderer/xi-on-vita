@@ -15,6 +15,8 @@
 
 #define GT_TLS_SLOTS 64u
 #define GT_STACK_SIZE (4u << 20)
+/* The part of a later thread's stack that is committed on the Vita. */
+#define GT_STACK_TOP (1u << 20)
 
 typedef struct GThread {
 	Guest g; /* first: a Guest* is a GThread* */

@@ -4837,6 +4837,23 @@ static void IDirect3DDevice8_CopyRects(Guest *g)
 		g_bb_stretch.tex = NULL;
 #endif
 	int s_gpu = gpu_owned(s), d_gpu = gpu_owned(d);
+#ifdef __vita__
+	/*
+	 * A character's occlusion probe. With occlusion off its lock reads
+	 * fully visible whatever the copy holds (lock_rect), and a copy here
+	 * waits for the GPU. The sky's probe is read, so it is copied.
+	 */
+	if (s_gpu && d_gpu && d->width == 16 && d->height == 16 &&
+	    !g_occlusion && !probe_forced() && !g_probe_sky) {
+		static int said;
+
+		if (!said)
+			rt_log("[recomp] d3d8: occlusion probe copies from a %ux%u target are skipped\n",
+			       s->width, s->height);
+		said = 1;
+		RET(D3D_OK, 6);
+	}
+#endif
 	uint32_t n = ARG(2) ? ARG(3) : 1, blk = fmt_block(s->format),
 		 unit = blk ? 4 : 1, bpp = blk ? blk : fmt_bytes(s->format);
 	uint32_t sp = fmt_pitch(s->format, s->width),
@@ -11488,6 +11505,7 @@ static int defer_on(void)
 		/* (the scene renderer's flush reads the game's memory where it draws: with the worker, it is sent from the game's
          * thread instead, where there is a front flush - and the worker's draws then send none) */
 		d3dw_start(!g_world_flush || g_front_flush);
+		D3DW_AT("worker start: hook");
 		if (g_w.threaded && g_front_flush)
 			g_world_flush = NULL;
 #if defined(GFX_QUEUE)
@@ -11560,6 +11578,7 @@ static void defer(Guest *g, Shim fn, uint32_t nwords, const uint32_t *barg,
 		g_fprobe_sky = 1;
 	/* the scene renderer's batch before the work after it (WORLD_FLUSH's calls; a character's draw isn't: world_site on
      * the game's own stack) */
+	D3DW_AT("worker call: front flush");
 	if (g_front_pending) {
 		int draw = fn == IDirect3DDevice8_DrawPrimitive ||
 			   fn == IDirect3DDevice8_DrawIndexedPrimitive ||
@@ -11572,6 +11591,7 @@ static void defer(Guest *g, Shim fn, uint32_t nwords, const uint32_t *barg,
 		    fn == Surface_LockRect || fn == Texture_LockRect)
 			FRONT_FLUSH();
 	}
+	D3DW_AT("worker call: same check");
 	if (front_same(fn, g)) {
 		g->eax = D3D_OK;
 		g->esp += 4u + 4u * nwords;
@@ -11604,6 +11624,7 @@ static void defer(Guest *g, Shim fn, uint32_t nwords, const uint32_t *barg,
 					at += (uint32_t)D3DW_ALIGN16(bbytes[i]);
 			}
 		d3dw_done();
+		D3DW_AT("worker call: returned");
 		g->eax = D3D_OK;
 		g->esp += 4u + 4u * nwords;
 		return;

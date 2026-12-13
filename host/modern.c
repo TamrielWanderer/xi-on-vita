@@ -1953,6 +1953,15 @@ static int settings_dword(const char *name, int dflt)
 	snprintf(want, sizeof want, "\"%s\"=dword:", name);
 	int v = dflt, found = 0;
 	FILE *f = g_settings_reg[0] ? fopen(g_settings_reg, "r") : NULL;
+#ifdef __vita__
+	/* The screen's size is fixed (host64.c vita_screen), saved or not. */
+	if (!strcmp(name, "0001") || !strcmp(name, "0037") ||
+	    !strcmp(name, "0002") || !strcmp(name, "0038")) {
+		if (f)
+			fclose(f);
+		return name[3] == '1' || name[3] == '7' ? 960 : 544;
+	}
+#endif
 	if (f) {
 		while (fgets(line, sizeof line, f))
 			if (!strncmp(line, want, strlen(want)))
@@ -2036,6 +2045,7 @@ static void lists_fill(void)
 		display ? SDL_GetDesktopDisplayMode(display) : NULL;
 	if (desk)
 		res_add(desk->w, desk->h);
+#ifndef __vita__
 	if (g_res.n < 2) {
 		static const int COMMON[][2] = {
 			{ 1280, 720 },	{ 1600, 900 },	{ 1920, 1080 },
@@ -2044,6 +2054,7 @@ static void lists_fill(void)
 		for (size_t i = 0; i < sizeof COMMON / sizeof COMMON[0]; ++i)
 			res_add(COMMON[i][0], COMMON[i][1]);
 	}
+#endif
 	res_add(g_win_w, g_win_h);
 	fprintf(stderr,
 		"[modern] display: %dx%d, menus %dx%d, background %d (%s); %d sizes, at %s; scale at %s\n",
@@ -5815,6 +5826,69 @@ int xi_config_lever(int id, int v)
 	return 0;
 }
 #endif
+
+#ifdef __vita__
+/*
+ * The Vita holds the game's own Config at its lowest. The game keeps these
+ * in the character's files, so a fresh memory card brings the defaults back.
+ *   58 = 1    shadows off
+ *   60 = 25   characters drawn, the fewest
+ *   63 = 1    footstep effects off
+ *   200 = 0   the blur effect off (a full-screen pass)
+ * A value changed in the Config menu goes back within a second.
+ * FFXI_VITA_CONFIG_<id>=<v> holds another value, FFXI_VITA_CONFIG_<id>=-
+ * lets one go, and FFXI_VITA_CONFIG=0 lets all go.
+ */
+static void vita_config_hold(void)
+{
+	enum { HELD = 4 };
+	static struct {
+		short id, want;
+	} held[HELD] = { { 58, 1 }, { 60, 25 }, { 63, 1 }, { 200, 0 } };
+	static int ready;
+	int chars;
+
+	if (!ready) {
+		const char *all = getenv("FFXI_VITA_CONFIG");
+
+		ready = 1;
+		for (int i = 0; i < HELD; ++i) {
+			char name[32];
+			const char *v;
+
+			snprintf(name, sizeof(name), "FFXI_VITA_CONFIG_%d",
+				 held[i].id);
+			v = getenv(name);
+			if (all && !strcmp(all, "0"))
+				held[i].want = -1;
+			if (v)
+				held[i].want =
+					(short)(*v && *v != '-' ? atoi(v) : -1);
+		}
+	}
+	/* The game has its Config once setting 60 is in its range. */
+	chars = (int)guest_call(CONFIG_GET, 1, (uint32_t[]){ 60 });
+	if (chars < 25 || chars > 51)
+		return;
+	for (int i = 0; i < HELD; ++i) {
+		uint32_t id = (uint32_t)held[i].id;
+		int want = held[i].want, cur, got;
+
+		if (want < 0)
+			continue;
+		cur = (int)guest_call(CONFIG_GET, 1, (uint32_t[]){ id });
+		if (cur == want)
+			continue;
+		guest_call(CONFIG_SET, 2, (uint32_t[]){ id, (uint32_t)want });
+		got = (int)guest_call(CONFIG_GET, 1, (uint32_t[]){ id });
+		fprintf(stderr, "[vita] config %d: %d -> %d%s\n", held[i].id,
+			cur, got, got != want ? " (not taken, let go)" : "");
+		if (got != want)
+			held[i].want = -1;
+	}
+}
+#endif
+
 void modern_frame(void)
 {
 	static int state; /* 0 waiting for the menus, 1 in, -1 not this build */
@@ -5886,6 +5960,9 @@ void modern_frame(void)
 		SDL_SetAtomicInt(&g_menus_in, 1);
 	}
 	game_shadows_follow();
+#ifdef __vita__
+	vita_config_hold();
+#endif
 #ifdef FFXI_WRAP_CONFIG_SET
 	volume_follow();
 #endif

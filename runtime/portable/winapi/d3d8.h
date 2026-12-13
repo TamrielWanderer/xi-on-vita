@@ -1378,3 +1378,8 @@ unsigned int d3d8_zgx_lmake(const struct D3d8ZgxOwe *at, uint32_t prim,
 /* the last native draw's lit half (the device's belief at the close) */
 const struct GfxNative *d3d8_zgx_zone_of(const void *owner);
 #endif
+
+#ifdef __vita__
+/* The worker's batches sent and run, and its records made, all along. */
+void d3d8_worker_progress(uint32_t *sent, uint32_t *run, uint32_t *recs);
+#endif

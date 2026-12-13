@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>XI on Anything</title>
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="stylesheet" href="mobile.css">
+  <link rel="stylesheet" href="toast.css">
+</head>
+<!-- The launcher on a phone (Android: tauri.android.conf.json opens this page, not index.html). The
+     same Rust commands as the desktop window, laid out for a phone: four tabs (Play, Game, Addons,
+     Settings) and sheets that rise from the bottom. mobile.js runs it. -->
+<body>
+  <!-- the account's wallpaper behind every tab, as the desktop window has it behind all -->
+  <div class="wall"></div>
+  <main id="tabs">
+    <!-- Play: the account, what is ready, and the one button -->
+    <section id="tab-play" class="tab">
+      <header class="top">
+        <span class="brand">XI on Anything</span>
+      </header>
+      <!-- the account: tap for the others -->
+      <button id="account-card" class="hero">
+        <span id="hero-portrait" class="portrait"></span>
+        <span class="hero-text">
+          <span id="hero-name" class="hero-name"></span>
+          <span id="hero-sub" class="hero-sub mono"></span>
+        </span>
+        <svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <ul id="play-status" class="rows"></ul>
+      <div class="bottom">
+        <p id="play-line" class="line"></p>
+        <button id="play" class="primary big">Play</button>
+      </div>
+    </section>
+
+    <!-- Game: getting the game, keeping it up to date, where it is -->
+    <section id="tab-game" class="tab" hidden>
+      <header class="top"><h1>Installs</h1></header>
+      <div id="game-body"></div>
+    </section>
+
+    <!-- Addons: the account's, on or off, and the catalogue to add from -->
+    <section id="tab-addons" class="tab" hidden>
+      <header class="top">
+        <h1>Addons</h1>
+        <button id="addons-more" class="icon" aria-label="More">
+          <svg viewBox="0 0 24 24"><path d="M12 5.5v.01M12 12v.01M12 18.5v.01"/></svg>
+        </button>
+      </header>
+      <!-- the desktop window's: a tab per kind, then what to show of it -->
+      <div class="segmented" id="addon-kinds" style="margin-top:0">
+        <button data-kind="ashita">Ashita</button><button data-kind="windower">Windower</button><button data-kind="xi">XI on Anything</button>
+      </div>
+      <div class="chips" id="addon-show">
+        <button class="chip" data-show="installed">Installed</button><button class="chip" data-show="popular">Popular</button><button class="chip" data-show="all">All</button><button class="chip" data-show="updates">Updates</button>
+      </div>
+      <input id="addons-search" type="search" placeholder="Search addons" autocomplete="off">
+      <p id="addons-note" class="note"></p>
+      <button id="addons-update-all" class="primary" hidden>Update all</button>
+      <div id="addons-list"></div>
+    </section>
+
+    <!-- Settings: the game's own, accounts, and about -->
+    <section id="tab-settings" class="tab" hidden>
+      <header class="top"><h1>Settings</h1></header>
+      <div id="settings-body"></div>
+    </section>
+  </main>
+
+  <nav id="tabbar">
+    <button data-tab="play" class="on"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>Play</button>
+    <button data-tab="game"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 17v3h16v-3"/></svg>Game</button>
+    <button data-tab="addons"><svg viewBox="0 0 24 24"><path d="M10 4a2 2 0 1 1 4 0v2h4v4h-2a2 2 0 1 0 0 4h2v4h-4v-2a2 2 0 1 0-4 0v2H6v-4h2a2 2 0 1 0 0-4H6V6h4z"/></svg>Addons</button>
+    <button data-tab="settings"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
+  </nav>
+
+  <!-- one sheet at a time rises over the tabs; mobile.js fills it -->
+  <div id="scrim" hidden></div>
+  <section id="sheet" class="sheet" hidden>
+    <div class="grip"></div>
+    <div id="sheet-body"></div>
+  </section>
+
+  <!-- signing in, updating, starting: over everything until it ends -->
+  <div id="busy" hidden>
+    <div class="busy-card">
+      <p id="busy-title" class="busy-title"></p>
+      <div class="bar"><span id="busy-bar"></span></div>
+      <p id="busy-line" class="line"></p>
+    </div>
+  </div>
+
+  <script src="provider.js"></script>
+  <script src="toast.js"></script>
+  <script src="settings-data.js"></script>
+  <script src="mobile.js"></script>
+</body>
+</html>

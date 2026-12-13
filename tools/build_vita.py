@@ -24,10 +24,12 @@
   python tools/build_vita.py host-check [--build <label>]
         compile the host with graphics off and no game code, for CI
   python tools/build_vita.py setup --dir <ux0 root> [--game "<FINAL FANTASY XI folder>"]
-        [--server <name or IP>] [--arg ...]
+        [--compress] [--verify] [--server <name or IP>] [--arg ...]
         copy the game to <ux0 root>/data/xi-on-anything/SquareEnix (only
         files that changed), the settings files, and write run.args. <ux0 root> is the memory card mounted
-        over USB (VitaShell, SELECT) or a folder to send later.
+        over USB (VitaShell, SELECT) or a folder to send later. --compress
+        writes the DATs and sound compressed (vita_pack.py): about 8.5 GB
+        in place of 15. --verify reads the copy back and compares it.
   python tools/build_vita.py deploy --ip <console IP> [file.vpk]
         send a .vpk to ux0:/ over VitaShell's FTP server (SELECT, port 1337).
         Install it from VitaShell.
@@ -53,6 +55,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import vita_pack
 import vita_toolchain as tc
 from vita_toolchain import OUT, ROOT
 
@@ -260,12 +263,31 @@ def link_vpk(objs, name, libs, title, title_id, extra_files=()):
     rsp = OUT / (name + '.rsp')
     rsp.write_text('\n'.join('"' + str(o).replace('\\', '/') + '"'
                              for o in objs) + '\n')
-    # -q keeps the relocations vita-elf-create reads.
-    run([tc.tool('g++'), '-g'] + ARCH
-        + ['-Wl,-q', '-Wl,--gc-sections',
-           '-Wl,-Map,' + str(OUT / (name + '.map')), '@' + str(rsp)]
-        + ['-Wl,--start-group'] + libs + ['-Wl,--end-group', '-o', elf])
-    run([tc.sdk_tool('vita-elf-create'), elf, velf])
+
+    def link(extra):
+        # -q keeps the relocations vita-elf-create reads.
+        run([tc.tool('g++'), '-g'] + ARCH
+            + ['-Wl,-q', '-Wl,--gc-sections',
+               '-Wl,-Map,' + str(OUT / (name + '.map')), '@' + str(rsp)]
+            + extra
+            + ['-Wl,--start-group'] + libs + ['-Wl,--end-group', '-o', elf])
+
+    link([])
+    try:
+        run([tc.sdk_tool('vita-elf-create'), elf, velf])
+    except subprocess.CalledProcessError:
+        # vita-elf-create puts its module data after the code, before the
+        # data's page. When the code ends too near that page there is no
+        # room, so some padding moves the code's end.
+        print('no room after the code for the module data: '
+              'linking again with padding', flush=True)
+        pad = OUT / (name + '.pad.S')
+        pad.write_text('\t.section .text.xi_pad,"ax",%progbits\n'
+                       '\t.global xi_pad\nxi_pad:\n\t.space 16384\n')
+        pad_o = OUT / (name + '.pad.o')
+        run([tc.tool('gcc')] + ARCH + ['-c', pad, '-o', pad_o])
+        link([pad_o, '-Wl,--undefined=xi_pad'])
+        run([tc.sdk_tool('vita-elf-create'), elf, velf])
     run([tc.sdk_tool('vita-make-fself'), '-c', '-a', AUTH_ID, velf, eboot])
     run([tc.sdk_tool('vita-mksfoex'), '-s', 'TITLE_ID=' + title_id,
          '-s', 'APP_VER=' + app_ver(), '-d', f'ATTRIBUTE2={ATTRIBUTE2}',
@@ -397,9 +419,10 @@ def fast_paths():
     """Turns on the native replacements for the game's hottest functions.
 
     Posing, matrix math, _ftol, lighting and the menus, as the Linux build
-    has them.
+    has them, and the PS2 client's limits (host/ps2vita.inc).
     """
     os.environ.setdefault('XI_TRANSLATE_PORTABLE_WII', '1')
+    os.environ.setdefault('XI_TRANSLATE_PORTABLE_PS2', '1')
     os.environ.setdefault('XI_RECOMP_X87CMP', '1')
 
 
@@ -409,10 +432,12 @@ def check_wraps(build):
     text = funcs.read_text(encoding='utf-8') if funcs.exists() else ''
     missing = [k for k in build.section('wraps')
                if f'rt_wrap_{k};' not in text]
+    missing += [k for k in build.section('hooks')
+                if f'rt_hook_{k};' not in text]
     if missing:
         raise SystemExit(
             'the translation on disk is older than this build script '
-            f'({len(missing)} wraps missing, such as {missing[0]}): '
+            f'({len(missing)} wraps or hooks missing, such as {missing[0]}): '
             'run again without --no-translate')
 
 
@@ -536,6 +561,7 @@ def host_check(a):
         print('build.h for game build', label)
     build, bp, thirdparty = desktop_tools()
     os.environ.setdefault('XI_TRANSLATE_PORTABLE_WII', '1')
+    os.environ.setdefault('XI_TRANSLATE_PORTABLE_PS2', '1')
     build.write_build_h()
     objs = host_objects(bp, thirdparty, ['runtime/portable/gfx/gfx_null.c'],
                         True)
@@ -611,8 +637,19 @@ def setup(a):
         for folder in [game] + ([viewer] if viewer.is_dir() else []):
             dest = app / 'SquareEnix' / folder.name
             print('copying', folder, 'to', dest, flush=True)
-            n, size = build_switch.copy_tree(folder, dest)
-            print(f'  {n} files copied ({size / 1e9:.2f} GB)')
+            if a.compress and folder == game:
+                n, size, written = vita_pack.copy_tree(folder, dest)
+                print(f'  {n} files copied ({size / 1e9:.2f} GB as '
+                      f'{written / 1e9:.2f} GB)')
+            else:
+                n, size = build_switch.copy_tree(folder, dest)
+                print(f'  {n} files copied ({size / 1e9:.2f} GB)')
+            bad = vita_pack.verify(folder, dest) if a.verify else []
+            for rel in bad:
+                (dest / rel).unlink(missing_ok=True)
+            if bad:
+                raise SystemExit(f'{dest}: {len(bad)} damaged files '
+                                 'deleted. Run setup again to write them.')
     shutil.copyfile(ROOT / 'assets' / 'ffxi.reg', app / 'ffxi.reg')
     shutil.copyfile(ROOT / 'platforms/vita/vita.reg', app / 'vita.reg')
     new = run_args(a)
@@ -672,6 +709,8 @@ def main():
     s = sub.add_parser('setup')
     s.add_argument('--dir', required=True)
     s.add_argument('--game')
+    s.add_argument('--compress', action='store_true')
+    s.add_argument('--verify', action='store_true')
     s.add_argument('--server')
     s.add_argument('--arg', action='append')
     s.set_defaults(fn=setup)

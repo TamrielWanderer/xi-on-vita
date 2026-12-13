@@ -1,0 +1,96 @@
+# Makes the Windows toolchain the launcher downloads to build the game (tools/make_win_toolchain.py)
+# and publishes it as a pre-release of this repository, win-toolchain-<id>. Run it by hand
+# (Actions > Windows toolchain > Run workflow) when llvm-mingw, SDL3, Python or the Python packages
+# should change; then set TOOLCHAIN in launcher/src-tauri/src/installer.rs to what the run's summary says, and
+# release the launcher. Launchers with the old TOOLCHAIN keep using the old pre-release: never delete
+# one that a released launcher names.
+#
+name: Windows toolchain
+
+on:
+  workflow_dispatch:
+    inputs:
+      llvm_mingw:
+        description: llvm-mingw release (github.com/mstorsjo/llvm-mingw)
+        default: "20260922"
+      sdl3:
+        description: SDL3 version (github.com/libsdl-org/SDL)
+        default: "3.4.16"
+
+env:
+  PUBLIC_REPO: ${{ github.repository }}
+
+defaults:
+  run:
+    working-directory: launcher
+
+jobs:
+  toolchain:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Download llvm-mingw and SDL3
+        env:
+          LLVM: ${{ inputs.llvm_mingw }}
+          SDL: ${{ inputs.sdl3 }}
+        run: |
+          mkdir -p /c/tc && cd /c/tc
+          curl -fsSL -o llvm.zip "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM/llvm-mingw-$LLVM-ucrt-x86_64.zip"
+          curl -fsSL -o sdl.zip "https://github.com/libsdl-org/SDL/releases/download/release-$SDL/SDL3-devel-$SDL-VC.zip"
+          unzip -q llvm.zip && unzip -q sdl.zip
+          ls
+      - name: Make the archive
+        id: make
+        env:
+          LLVM: ${{ inputs.llvm_mingw }}
+          SDL: ${{ inputs.sdl3 }}
+        run: |
+          python tools/make_win_toolchain.py --llvm-mingw "C:/tc/llvm-mingw-$LLVM-ucrt-x86_64" --sdl3 "C:/tc/SDL3-$SDL" | tee make.log
+          archive="$(ls build/win-toolchain/xi-win-toolchain-*.tar.gz)"
+          name="$(basename "$archive")"
+          id="${name#xi-win-toolchain-}"; id="${id%.tar.gz}"
+          sha="$(sha256sum "$archive" | cut -d' ' -f1)"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCHIVE: ${{ steps.make.outputs.archive }}
+          ID: ${{ steps.make.outputs.id }}
+          SHA: ${{ steps.make.outputs.sha }}
+          LLVM: ${{ inputs.llvm_mingw }}
+          SDL: ${{ inputs.sdl3 }}
+        run: |
+          tag="win-toolchain-$ID"
+          if gh release view "$tag" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
+            echo "::error::$tag is published already (the same inputs make the same id); a released launcher may name it, so it is not replaced"
+            exit 1
+          fi
+          cat > notes.md <<EOF
+          The toolchain the Windows launcher downloads to build the client on a player's PC, with nothing else installed: llvm-mingw $LLVM (UCRT, x86_64 only), the embeddable Python with capstone and pefile, and SDL3 $SDL (VC development package). Made by the launcher's tools/make_win_toolchain.py.
+
+          SHA-256: \`$SHA\`
+
+          Not a launcher release: kept as a pre-release so installed launchers don't take it for an update.
+          EOF
+          gh release create "$tag" --repo "$PUBLIC_REPO" --prerelease --title "Windows build tools $ID" --notes-file notes.md "$ARCHIVE"
+          {
+            echo "### Published $tag"
+            echo
+            echo "Set TOOLCHAIN in launcher/src-tauri/src/installer.rs:"
+            echo
+            echo '```rust'
+            echo "const TOOLCHAIN: Toolchain = Toolchain {"
+            echo "    id: \"$ID\","
+            echo "    url: \"https://github.com/$PUBLIC_REPO/releases/download/$tag/$(basename "$ARCHIVE")\","
+            echo "    sha256: \"$SHA\","
+            echo "};"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,50 @@
+{
+  "comment": "FFXiMain.dll builds host64 can run, by SHA-256: a copy of xi-on-anything/meta/builds.json, refreshed by tools/sync_builds.py. The version is also how the launcher knows what is installed.",
+  "builds": [
+    {
+      "sha256": "84e66b4313aecc9dc12e9448fd7987eaa4a74edbca383401674e8df01acbc3c0",
+      "version": "30090710_2",
+      "date": "2009-07-09"
+    },
+    {
+      "sha256": "dce0ad59efbb76cfc0c2f225397aeb9cce383b68e27464d35b85ce751b69eb0a",
+      "version": "30100317_3",
+      "date": "2010-03-16"
+    },
+    {
+      "sha256": "bda769e226d71a43335c105fd6f72ed19af0a3d815a079b367356de0731a0d9a",
+      "version": "30251101_2",
+      "date": "2025-11-12"
+    },
+    {
+      "sha256": "f5ed4c3b6aabef3936ac2c1cf49c2475b3ab9a5b7c20c3c2744bdb938ce7a7f6",
+      "version": "30251226_0",
+      "date": "2025-12-26"
+    },
+    {
+      "sha256": "6f8844eb7f0380f30a3db2fc3c435e1145f5c450bdd0999133cc75c516ec3c3b",
+      "version": "30260805_0",
+      "date": "2026-08-22"
+    },
+    {
+      "sha256": "f2245d1c9d06e02c36624942483913f5120c0d40777fc1bb8703c6f4bda823e4",
+      "version": "30260903_0",
+      "date": "2026-09-03"
+    },
+    {
+      "sha256": "042884888eea4fadac183e520f2ae9f8c4fa267860e685048e1880efd358e872",
+      "version": "30261006_0",
+      "date": "2026-10-05"
+    },
+    {
+      "sha256": "d809ebe333019395ad43ab7ec1d94d9f58fe1f62c2ae730334f730fa8e7d48fb",
+      "version": "30261102_0",
+      "date": "2026-11-02"
+    },
+    {
+      "sha256": "b450dd1fe70208af15b3ffb4e39b1f30f5fcceb44229647cc4a3ee45a9a9758c",
+      "version": "30261204_0",
+      "date": "2026-12-03"
+    }
+  ]
+}
