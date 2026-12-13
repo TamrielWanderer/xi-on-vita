@@ -73,6 +73,12 @@ static struct {
 	uint32_t n;
 } g_samples[SAMPLE_SLOTS];
 static volatile uint32_t g_sample_total;
+/* The samples taken while another thread than the game's had the lock. */
+static struct {
+	const char *name;
+	uint32_t n;
+} g_others[SAMPLE_SLOTS];
+static uint32_t g_other_total;
 /* The same samples by function and caller, where the caller is known. */
 static struct {
 	const char *name, *from;
@@ -102,10 +108,22 @@ static void *sampler(void *arg)
 	for (;;) {
 		const char *at = rt_prof_at, *from = rt_prof_from;
 		uint32_t h = ((uintptr_t)at >> 2) * 2654435761u;
+		int other = gt_other_holds(NULL, NULL);
 
 		sceKernelDelayThread(1000);
 		if (!at)
 			continue;
+		for (uint32_t k = 0; other && k < SAMPLE_SLOTS; ++k) {
+			uint32_t i = (h + k) & (SAMPLE_SLOTS - 1u);
+
+			if (!g_others[i].name)
+				g_others[i].name = at;
+			if (g_others[i].name == at) {
+				g_others[i].n++;
+				g_other_total++;
+				break;
+			}
+		}
 		for (uint32_t k = 0; k < SAMPLE_SLOTS; ++k) {
 			uint32_t i = (h + k) & (SAMPLE_SLOTS - 1u);
 
@@ -167,6 +185,26 @@ static void sample_log(void)
 	}
 	if (o > 16)
 		fprintf(stderr, "%s\n", line);
+	o = snprintf(line, sizeof(line), "[vita] other threads' samples (%u):",
+		     (unsigned int)g_other_total);
+	for (int rank = 0; rank < 16; ++rank) {
+		uint32_t best = SAMPLE_SLOTS;
+
+		for (uint32_t i = 0; i < SAMPLE_SLOTS; ++i)
+			if (g_others[i].n && (best == SAMPLE_SLOTS ||
+					      g_others[i].n > g_others[best].n))
+				best = i;
+		if (best == SAMPLE_SLOTS || o > (int)sizeof(line) - 80)
+			break;
+		o += snprintf(line + o, sizeof(line) - (size_t)o, " %s %.1f%%",
+			      g_others[best].name,
+			      100.0 * g_others[best].n / total);
+		g_others[best].n = 0;
+	}
+	if (g_other_total)
+		fprintf(stderr, "%s\n", line);
+	memset(g_others, 0, sizeof(g_others));
+	g_other_total = 0;
 	memset(g_samples, 0, sizeof(g_samples));
 	memset(g_pairs, 0, sizeof(g_pairs));
 	g_sample_total = 0;
@@ -183,6 +221,8 @@ static void progress_log(void)
 	static uint32_t waits_was, wait_us_was, sleeps_was, slept_us_was;
 	static uint32_t shut_us_was, yields_was, yield_us_was, late_was;
 	uint32_t shut_us, yields, yield_us, late;
+	static uint32_t oholds_was, ohold_us_was;
+	uint32_t oholds, ohold_us;
 	static uint32_t after_us_was;
 	uint32_t waits, wait_us, sleeps, slept_us, after_us;
 	uint32_t held, tid, held_ms, takes, head, tail, op, ops;
@@ -215,6 +255,13 @@ static void progress_log(void)
 		(unsigned int)(yields - yields_was),
 		(unsigned int)((yield_us - yield_us_was) / 1000u),
 		(unsigned int)(late - late_was));
+	gt_other_holds(&oholds, &ohold_us);
+	fprintf(stderr,
+		"[vita] other threads: held the guest lock %u ms in %u holds\n",
+		(unsigned int)((ohold_us - ohold_us_was) / 1000u),
+		(unsigned int)(oholds - oholds_was));
+	oholds_was = oholds;
+	ohold_us_was = ohold_us;
 	shut_us_was = shut_us;
 	yields_was = yields;
 	yield_us_was = yield_us;

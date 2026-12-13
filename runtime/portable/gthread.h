@@ -81,6 +81,11 @@ void gt_game_lock_waits(uint32_t *n, uint32_t *us);
  * a hungry thread. yields: turns it gave up, and yield_us: the time until
  * a waiter took each. late: no waiter took it within a millisecond.
  */
+/*
+ * Whether a thread other than the game's holds the lock. n and us, when
+ * given: such holds since the start and their length.
+ */
+int gt_other_holds(uint32_t *n, uint32_t *us);
 void gt_game_lock_detail(uint32_t *shut_us, uint32_t *yields,
 			 uint32_t *yield_us, uint32_t *late);
 /* Logs every guest thread: what the kernel says it waits on, and its shim. */

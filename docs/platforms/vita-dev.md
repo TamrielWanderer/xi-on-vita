@@ -172,6 +172,8 @@ In `host64.log`, every 10 seconds:
 | `[d3d8] worker: ... syncs/frame, ... waited` | How often the game's thread waited for the worker, for how long, and in which calls. |
 | `[vita] game thread: waited ... slept ...` | Its waits for the guest lock and its `Sleep` calls. |
 | `[vita] game thread: ... kept for a hungry thread ...` | How much of that wait the lock was free, and how its handovers went. |
+| `[vita] other threads: held the guest lock ...` | The time the game's other threads had the lock. |
+| `[vita] other threads' samples` | What those threads ran, as shares of all samples. |
 
 ## Occlusion
 

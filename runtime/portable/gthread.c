@@ -52,6 +52,9 @@ static uint32_t g_game_waits_n, g_game_waits_us;
 /* gt_game_lock_detail */
 static uint64_t g_game_shut_ns, g_game_yield_ns;
 static uint32_t g_game_yields, g_game_yield_late;
+/* gt_other_holds */
+static uint32_t g_game_tid, g_other_holds;
+static uint64_t g_other_hold_ns;
 #endif
 
 static inline uint32_t load32_sc(const uint32_t *p)
@@ -379,6 +382,15 @@ void gt_game_lock_detail(uint32_t *shut_us, uint32_t *yields,
 	*late = g_game_yield_late;
 }
 
+int gt_other_holds(uint32_t *n, uint32_t *us)
+{
+	if (n)
+		*n = g_other_holds;
+	if (us)
+		*us = (uint32_t)(g_other_hold_ns / 1000u);
+	return plat_load32(&g_word) && g_holder != g_game_tid;
+}
+
 void gt_game_lock_waits(uint32_t *n, uint32_t *us)
 {
 	*n = g_game_waits_n;
@@ -433,6 +445,12 @@ void gt_unlock(void)
 			g_long_hold.in = t_hold_in,
 			g_long_hold.in_ns = t_hold_in_ns;
 	}
+#ifdef __vita__
+	if (t_quantum_ns != GAME_QUANTUM_NS) {
+		g_other_holds++;
+		g_other_hold_ns += rt_monotonic_ns() - g_acquired_at;
+	}
+#endif
 	t_held = 0;
 	if (!lock_fifo()) {
 		plat_atomic_cas32(&g_word, 1, 0);
@@ -563,6 +581,9 @@ void gt_init(void)
 	(void)lock_fifo();
 	(void)gt_spin_yields();
 	t_quantum_ns = GAME_QUANTUM_NS;
+#ifdef __vita__
+	g_game_tid = plat_thread_id();
+#endif
 	rt_set_yield(yield_if_due);
 }
 

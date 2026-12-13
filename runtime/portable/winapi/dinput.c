@@ -1061,7 +1061,7 @@ static int g_xinput_seen[4];
 #ifdef __vita__
 /*
  * The game asks several times a frame and each read is about 20 SDL calls.
- * A read is kept for 8 ms.
+ * A read is kept for 16 ms.
  */
 static int xpad_read(uint32_t user, XPad *x)
 {
@@ -1070,7 +1070,7 @@ static int xpad_read(uint32_t user, XPad *x)
 	static uint64_t at[4];
 	const uint64_t now = rt_monotonic_ns();
 
-	if (!at[user] || now - at[user] >= 8000000ull) {
+	if (!at[user] || now - at[user] >= 16000000ull) {
 		ok[user] = input_xpad((int)user, &last[user]);
 		at[user] = now;
 	}
