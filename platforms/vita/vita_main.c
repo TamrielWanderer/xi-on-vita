@@ -591,6 +591,9 @@ int main(int argc, char **argv)
 		fprintf(stderr, " %s", secret ? "(hidden)" : args[i]);
 	}
 	fprintf(stderr, "\n");
+#ifdef XI_WII_TRANSLATION
+	fprintf(stderr, "[vita] translation: with the Wii's cuts\n");
+#endif
 
 	mem_log_start();
 	ret = xi_host_main(n, args);

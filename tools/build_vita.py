@@ -77,6 +77,12 @@ ARCH = ['-march=armv7-a', '-mtune=cortex-a9', '-mfpu=neon', '-mfloat-abi=hard',
 # points-to pass is on. The D3D worker's first batch came out all zeros.
 NO_PTA = ['-fno-tree-pta']
 
+# The Wii's translation cuts (recomp/wii_cuts.py): less work at each call,
+# return and x87 result. XI_VITA_CUTS=0 translates without them.
+CUTS = os.environ.get('XI_VITA_CUTS', '1') != '0'
+CUT_SWITCHES = ('XI_RECOMP_FLAGS', 'XI_RECOMP_REGS', 'XI_RECOMP_X87',
+                'XI_RECOMP_FRCW', 'XI_RECOMP_FTOL', 'XI_X87_SLOTS')
+
 # Extended memory: 365 MiB of main memory instead of 256.
 ATTRIBUTE2 = 12
 # An unsafe homebrew's authority id, as vita.cmake's UNSAFE: the game reads
@@ -126,7 +132,7 @@ def flags():
         '-I' + str(ROOT / 'generated'),
         '-I' + str(ROOT / 'third_party/stb'),
         '-I' + str(ROOT / 'platforms/vita'),
-    ]
+    ] + (['-DXI_WII_TRANSLATION'] if CUTS else [])
 
 
 def run(args, **kw):
@@ -427,6 +433,20 @@ def fast_paths():
     os.environ.setdefault('XI_TRANSLATE_PORTABLE_WII', '1')
     os.environ.setdefault('XI_TRANSLATE_PORTABLE_PS2', '1')
     os.environ.setdefault('XI_RECOMP_X87CMP', '1')
+    if CUTS:
+        for name in CUT_SWITCHES:
+            os.environ.setdefault(name, '1')
+
+
+def check_cuts():
+    """Stops when the translation on disk is not the kind this build wants."""
+    table = ROOT / GEN_ALL / 'table.c'
+    text = table.read_text(encoding='utf-8') if table.exists() else ''
+    if ('rt_rdata_check' in text) != CUTS:
+        how = 'without' if CUTS else 'with'
+        raise SystemExit(
+            f'the translation on disk was made {how} the cuts '
+            '(XI_VITA_CUTS): run again without --no-translate')
 
 
 def check_wraps(build):
@@ -453,6 +473,7 @@ def translation(a, build, bp):
     fast_paths()
     if a.no_translate:
         check_wraps(build)
+        check_cuts()
     if not a.no_translate:
         os.environ.setdefault('XI_TRANSLATE_FAST', '1')
         build.write_build_h()
