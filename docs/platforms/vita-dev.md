@@ -180,6 +180,21 @@ The samples name shims and drawing steps only. To name the game's own
 functions too, build with `XI_VITA_FNPROF=2`. Every function then notes
 itself and its caller, which slows the game.
 
+## The zone drawn natively
+
+`FFXI_GX_WORLD=1` in `run.args` runs the body of the game's DrawBGModel
+as C (`host/gxworld.c`, the Wii's path). The game makes about 55 device
+calls for each piece of scenery. The native body makes the same calls
+from the host, and the D3D worker runs them.
+
+- The log says `[gxworld] the zone's instances drawn here` at startup.
+- Morphing, bump-mapped and animated models stay the game's.
+- The Vita build has no boxes for `FFXI_GX_ZONECULL`.
+- `FFXI_GX_WORLD_DRY=1` compares on the game's thread. Do not use it
+  with the worker on.
+
+Off by default. This has not run on a console.
+
 ## Occlusion
 
 The game's occlusion test is answered without drawing. This removed the

@@ -82,6 +82,8 @@ PORTABLE_PS2_HOOKS = frozenset({
 PORTABLE_PS2_ADDRS = frozenset({
     'actor_list', 'actor_table', 'chars_drawn', 'dispbuff', 'fx_full',
     'pose_hidden_ret', 'ref_player', 'ref_target',
+    # The last address host/gxworld.c needs (FFXI_GX_WORLD).
+    'zone_sun_copy',
 })
 PORTABLE_PS2_ADDR_PREFIXES = ('dispobj_',)
 PORTABLE_WII_ADDR_PREFIXES = (

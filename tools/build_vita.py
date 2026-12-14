@@ -528,7 +528,8 @@ def host_objects(bp, thirdparty, gfx, null_gfx):
     hosts = [s for s in bp.HOST_SOURCES
              if s not in bp.GFX_SOURCES and s != 'host/discord.c']
     ours = (bp.PORTABLE + hosts + gfx + PORT_SOURCES[1:]
-            + ['host/addons_none.c', 'runtime/portable/gfx/gfx_queue.c'])
+            + ['host/addons_none.c', 'host/gxworld.c',
+               'runtime/portable/gfx/gfx_queue.c'])
     queue = ['-DGFX_QUEUE'] + ([] if null_gfx else ['-DGFX_GXM'])
     objs = compile_many(ours, 'host', tls + queue + ['-Dmain=xi_host_main'])
     return objs + compile_many(PORT_SOURCES[:1], 'entry')

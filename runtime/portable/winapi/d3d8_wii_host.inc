@@ -102,6 +102,9 @@ void d3d8_host_texture(uint32_t stage, uint32_t iface)
  */
 int d3d8_host_light_held(uint32_t i, const uint32_t words[26])
 {
+	/* The worker has the lights. "No" only costs a store. */
+	if (host_defer_on())
+		return 0;
 	host_sync_worker();
 	return i < MAX_LIGHTS && !g_dev.rec && !g_state_touch &&
 	       g_light_top > (int)i && eq_104(g_dev.cur.light[i].v, words);
@@ -431,6 +434,9 @@ static void host_set_run(const struct WHostSet *h)
 	case HS_DRAW_UP:
 		d3d8_host_draw_up(h->a, h->b, h->c, h->d, 0);
 		break;
+	case HS_DRAW:
+		d3d8_host_draw(h->a, h->b, h->c);
+		break;
 	default:
 		break;
 	}
@@ -444,12 +450,30 @@ void d3d8_host_draw(uint32_t prim, uint32_t start, uint32_t count)
 	 * timed as one; no guest stack to read a site from: g_cap_esp 0, the
 	 * site d3d8_set_host_site's)
 	 */
+	if (!g_state_touch && host_defer_on()) {
+		/* As the game's own zone draws: recorded, no batch sent. */
+		front_snapshot_streams(start, prim_vertices(prim, count));
+		host_defer(HS_DRAW, prim, start, count, 0, NULL, 0);
+		return;
+	}
 	host_sync_worker();
 	zq_entry_hook();
 	host_draw_enter();
 	if (g_state_touch)
 		g_state_touch();
+#if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	draw(prim, count, start, 0, 0, 0, 0);
+#else
+	/* The fixes IDirect3DDevice8_DrawPrimitive makes around its draw. */
+	dis_before_draw();
+	if (g_fix_water && water_ripple(&g_dev.cur)) {
+		water_flush();
+		water_hold(prim, start, count);
+	} else {
+		draw(prim, count, start, 0, 0, 0, 0);
+		water_flush();
+	}
+#endif
 	g_draw_zone = 0;
 #if defined(FFXI_WII) || defined(XI_WII_HOST_TEST)
 	if (g_z4h.dry_now)

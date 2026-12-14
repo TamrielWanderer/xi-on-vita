@@ -166,11 +166,13 @@
 #include "fastsqrt.h"
 #include "gxchars.h"
 #include "gxchars_core.h"
-#include "gxworld.h"
 #include "gxzone.h"
 #include "host_wii.h"
 #include "memsites.h"
 void codesets_frame(void); /* runtime/portable/codesets.c */
+#endif
+#if defined(FFXI_WII) || defined(FFXI_VITA)
+#include "gxworld.h"
 #endif
 #include "ps2fix.h"
 #include "texload.h"
@@ -1105,20 +1107,16 @@ static void lod_pick(Guest *g)
 	 * The scene renderer may then take the instance. The light list and
 	 * moving flag are the walk's arguments.
 	 */
-#ifdef FFXI_WII
 	uint32_t model = scene_zone_pick(g->ecx, lod_pick_model(g->ecx, g->ebx),
 					 rd32(g->esp + 0x1d8),
 					 (int)rd32(g->esp + 0x1e0));
 
+#if defined(FFXI_WII) || defined(FFXI_VITA)
 	/* gxworld may then draw the rest of the instance itself (0 back). */
 	if (gxworld_on())
 		model = gxworld_pick(g, model);
-	g->ebx = model;
-#else
-	g->ebx = scene_zone_pick(g->ecx, lod_pick_model(g->ecx, g->ebx),
-				 rd32(g->esp + 0x1d8),
-				 (int)rd32(g->esp + 0x1e0));
 #endif
+	g->ebx = model;
 }
 
 static void lod_pick2(Guest *g)
@@ -1991,6 +1989,8 @@ static void present_hook(void)
 	gxzone_frame();
 	dispobj_frame();
 	fastsqrt_frame();
+#endif
+#if defined(FFXI_WII) || defined(FFXI_VITA)
 	gxworld_frame();
 #endif
 	gfx_cpu_enter(GFX_CPU_HOOK_MODERN);
@@ -3212,6 +3212,8 @@ int main(int argc, char **argv)
 			rt_lookup_neg = 1;
 	}
 	fastsqrt_setup();
+#endif
+#if defined(FFXI_WII) || defined(FFXI_VITA)
 	gxworld_setup();
 #endif
 	frame_setup();
