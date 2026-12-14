@@ -795,7 +795,8 @@ RT_INLINE double fr_keep(double x)
 #elif defined(__GNUC__) && \
 	(defined(__x86_64__) || (defined(__i386__) && defined(__SSE2_MATH__)))
 	__asm__("" : "+x"(x));
-#elif defined(__GNUC__) && defined(__aarch64__)
+#elif defined(__GNUC__) && \
+	(defined(__aarch64__) || (defined(__arm__) && defined(__VFP_FP__)))
 	__asm__("" : "+w"(x));
 #elif defined(__GNUC__)
 	__asm__("" : "+m"(x));
@@ -825,6 +826,13 @@ RT_INLINE double rt_kf64(uint64_t u)
 	return c.d;
 }
 
+#if defined(__vita__)
+/*
+ * The Vita keeps Direct3D's 24-bit control word: the native math reads it
+ * and works in single precision. The translated x87 does not round to it.
+ */
+#define RT_FCW_GUARD(cw, a) ((void)(cw), (void)(a))
+#else
 /* A 24-bit control word stops a translation made with XI_RECOMP_FRCW. */
 #define RT_FCW_GUARD(cw, a)                                                    \
 	do {                                                                   \
@@ -834,6 +842,7 @@ RT_INLINE double rt_kf64(uint64_t u)
 				 "which this translation (XI_RECOMP_FRCW) "    \
 				 "does not round to");                         \
 	} while (0)
+#endif
 #endif
 
 /* FCOM/FUCOM/FTST/FICOM: C3 C2 C0 = 000 greater, 001 less, 100 equal, 111 unordered. */

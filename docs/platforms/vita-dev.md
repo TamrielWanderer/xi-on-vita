@@ -180,10 +180,23 @@ The samples name shims and drawing steps only. To name the game's own
 functions too, build with `XI_VITA_FNPROF=2`. Every function then notes
 itself and its caller, which slows the game.
 
+## The translation's cuts
+
+The game's code is translated with the Wii's cuts (`recomp/wii_cuts.py`).
+Registers and flags move only where something reads them, and no x87
+result is rounded to the control word's precision.
+
+- The log says `[vita] translation: with the Wii's cuts` at startup.
+- `XI_VITA_CUTS=0` at build time translates without them. Either way the
+  whole translation is made and compiled again.
+- The game's math then runs at 53 bits, not Direct3D's 24. At 53 bits
+  the Tab target's pick once looped forever between two targets at the
+  same distance (see `CreateDevice` in `d3d8.c`).
+
 ## The zone drawn natively
 
-`FFXI_GX_WORLD=1` in `run.args` runs the body of the game's DrawBGModel
-as C (`host/gxworld.c`, the Wii's path). The game makes about 55 device
+The body of the game's DrawBGModel runs as C (`host/gxworld.c`, the
+Wii's path). `FFXI_GX_WORLD=0` in `run.args` gives it back to the game. The game makes about 55 device
 calls for each piece of scenery. The native body makes the same calls
 from the host, and the D3D worker runs them.
 
@@ -193,7 +206,8 @@ from the host, and the D3D worker runs them.
 - `FFXI_GX_WORLD_DRY=1` compares on the game's thread. Do not use it
   with the worker on.
 
-Off by default. This has not run on a console.
+On a console the scenery looked right and a town ran about a tenth
+faster.
 
 ## Occlusion
 
