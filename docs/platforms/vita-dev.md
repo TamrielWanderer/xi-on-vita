@@ -182,8 +182,8 @@ itself and its caller, which slows the game.
 
 ## The zone drawn natively
 
-`FFXI_GX_WORLD=1` in `run.args` runs the body of the game's DrawBGModel
-as C (`host/gxworld.c`, the Wii's path). The game makes about 55 device
+The body of the game's DrawBGModel runs as C (`host/gxworld.c`, the
+Wii's path). `FFXI_GX_WORLD=0` in `run.args` gives it back to the game. The game makes about 55 device
 calls for each piece of scenery. The native body makes the same calls
 from the host, and the D3D worker runs them.
 
@@ -193,7 +193,8 @@ from the host, and the D3D worker runs them.
 - `FFXI_GX_WORLD_DRY=1` compares on the game's thread. Do not use it
   with the worker on.
 
-Off by default. This has not run on a console.
+On a console the scenery looked right and a town ran about a tenth
+faster.
 
 ## Occlusion
 

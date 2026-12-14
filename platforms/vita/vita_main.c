@@ -576,6 +576,8 @@ int main(int argc, char **argv)
 	setenv("FFXI_AUDIO_STATS", "1", 0);
 	/* Character skinning on NEON (runtime/portable/geometry). */
 	setenv("FFXI_NATIVE_GEOMETRY", "1", 0);
+	/* The zone's scenery drawn by host/gxworld.c. */
+	setenv("FFXI_GX_WORLD", "1", 0);
 	setenv("FFXI_VITA_SAMPLE", "1", 0);
 	/* Memory and progress every 10 seconds; the sampler logs with it. */
 	setenv("FFXI_VITA_MEMLOG", "1", 0);
