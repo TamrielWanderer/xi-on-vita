@@ -176,6 +176,10 @@ In `host64.log`, every 10 seconds:
 | `[vita] other threads' samples` | What those threads ran, as shares of all samples. |
 | `[vita] other threads: Sleep calls ...` | Their `Sleep` calls, by length. |
 
+A `Sleep(1)` from any thread but the game's lasts 4 ms, so the sound
+threads take the game's turn less often. `FFXI_SLEEP1_US=0` in `run.args`
+gives the 1 ms sleep back.
+
 The samples name shims and drawing steps only. To name the game's own
 functions too, build with `XI_VITA_FNPROF=2`. Every function then notes
 itself and its caller, which slows the game.
