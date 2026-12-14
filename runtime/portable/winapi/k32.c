@@ -901,6 +901,12 @@ static void sh_Sleep(Guest *g)
 
 	if (!game)
 		gt_other_sleep_note(ms);
+	/*
+	 * The sound threads poll with Sleep(1), and each wake takes the
+	 * game's turn. Windows sleeps longer than 1 ms for it too.
+	 */
+	if (ms == 1 && env_us < 0 && !game)
+		env_us = 4000;
 #endif
 	gt_unlock();
 	if (ms == 1 && env_us > 0)

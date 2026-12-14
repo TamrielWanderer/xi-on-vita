@@ -5,7 +5,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-#if defined(__aarch64__)
+#if defined(__aarch64__) || (defined(__arm__) && defined(__ARM_NEON))
 #include <arm_neon.h>
 #elif defined(__AVX__)
 #include <immintrin.h>
@@ -207,9 +207,47 @@ static inline __m128 ssef_mat_row(const unsigned char *gb, uint32_t row_addr,
 #endif
 #endif
 
+#if defined(__arm__) && defined(__ARM_NEON)
+/*
+ * A row of the product at 24-bit precision: each product and each sum
+ * rounds to a float, as rt_mat_mul_c's do. A 32-bit ARM has no fused
+ * multiply-add in NEON, so nothing joins them.
+ */
+static inline float32x4_t neonf_mat_row(const unsigned char *gb, uint32_t row,
+					const float32x4_t rf[4], int zero,
+					const uint8_t *e)
+{
+	const float *lv = (const float *)(gb + row);
+	float32x4_t acc = vmulq_f32(rf[e[0]], vld1q_dup_f32(lv + e[0]));
+
+	if (zero)
+		acc = vaddq_f32(vdupq_n_f32(0.0f), acc);
+	acc = vaddq_f32(acc, vmulq_f32(rf[e[1]], vld1q_dup_f32(lv + e[1])));
+	acc = vaddq_f32(acc, vmulq_f32(rf[e[2]], vld1q_dup_f32(lv + e[2])));
+	return vaddq_f32(acc, vmulq_f32(rf[e[3]], vld1q_dup_f32(lv + e[3])));
+}
+#endif
+
 void rt_mat_mul(unsigned char *gb, unsigned cw, uint32_t out, uint32_t l,
 		uint32_t r, int kind)
 {
+#if defined(__arm__) && defined(__ARM_NEON)
+	if (((cw >> 8) & 3u) == 0) {
+		float32x4_t rf[4], res[4];
+
+		for (uint32_t k = 0; k < 4; ++k)
+			rf[k] = vld1q_f32(
+				(const float *)(gb + (uint32_t)(r + 16u * k)));
+		for (uint32_t k = 0; k < 4; ++k)
+			res[k] = neonf_mat_row(gb, l + 16u * k, rf,
+					       kind == RT_MAT_STDCALL,
+					       mat_order[kind][k]);
+		for (uint32_t k = 0; k < 4; ++k)
+			vst1q_f32((float *)(gb + (uint32_t)(out + 16u * k)),
+				  res[k]);
+		return;
+	}
+#endif
 #if defined(__aarch64__)
 	if ((cw >> 8) & 3u) {
 		float64x2_t rl[4], rh[4], lo, hi;
