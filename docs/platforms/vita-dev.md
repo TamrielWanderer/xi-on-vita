@@ -211,10 +211,12 @@ airship alone is about 420. `FFXI_PS2_FXDRAWS_LOG=1` lists the kinds of
 element drawn in each `[ps2eng]` period: class, blend, owner, distance
 and any four-letter names found in them.
 
-`FFXI_PS2_FXOWNER=12` is the steady cap, also off by default. Under
-pressure, an emitter with more than 12 live elements draws about 12.
-Each element is kept or left out for its whole life, so nothing
-flickers. The Bastok airship is 12 emitters of 20 to 45 elements.
+`FFXI_PS2_FXOWNER` is the steady cap, 12 on the Vita and off on other
+ports. Under pressure, an emitter with more than 12 live elements
+draws about 12. Each element is kept or left out for its whole life,
+so nothing flickers. The Bastok airship is 12 emitters of 20 to 45
+elements: it runs at about 16 fps with the cap and 10 without.
+`FFXI_PS2_FXOWNER=0` in `run.args` draws them all.
 
 ## The zone drawn natively
 
