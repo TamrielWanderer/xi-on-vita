@@ -74,7 +74,7 @@ PORTABLE_WII_HOOKS = frozenset({'name2_draw'})
 # The PS2 client's limits (host/ps2vita.inc), with XI_TRANSLATE_PORTABLE_PS2=1.
 PORTABLE_PS2_WRAPS = frozenset({
     'dispobj_cap', 'dispobj_del', 'dispobj_new', 'dispobj_ondraw',
-    'dispobj_origin', 'dispobj_put', 'fx_density',
+    'dispobj_origin', 'dispobj_put', 'fx_density', 'fx_draw_cap',
 })
 PORTABLE_PS2_HOOKS = frozenset({
     'chars_cap', 'data_heap', 'magic_skip', 'ps2_frame',
