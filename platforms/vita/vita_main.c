@@ -579,6 +579,12 @@ int main(int argc, char **argv)
 	setenv("FFXI_NATIVE_GEOMETRY", "1", 0);
 	/* The zone's scenery drawn by host/gxworld.c. */
 	setenv("FFXI_GX_WORLD", "1", 0);
+	/*
+	 * The PS2 limits (host/ps2eng.inc) start when a frame passes 30 fps
+	 * and are full at 15: effects thin out and far poses are skipped.
+	 */
+	setenv("FFXI_PS2_FRAME_ROOM", "33", 0);
+	setenv("FFXI_PS2_FRAME_SLOW", "66", 0);
 	setenv("FFXI_VITA_SAMPLE", "1", 0);
 	/* Memory and progress every 10 seconds; the sampler logs with it. */
 	setenv("FFXI_VITA_MEMLOG", "1", 0);
