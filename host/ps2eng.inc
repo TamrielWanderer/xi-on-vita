@@ -598,12 +598,90 @@ static void pe_fxd_kinds_log(void)
 	g_fxd_kinds = g_fxd_lost = 0;
 }
 
+/*
+ * FFXI_PS2_FXOWNER=N: under pressure, an owner (an emitter) with more than
+ * N elements draws about N of them. An element is kept or not by its
+ * address, so it is drawn for its whole life or never, and nothing flickers.
+ * The share follows the owner's peak count, which falls slowly.
+ */
+#define FXO_SLOTS 256
+static uint32_t g_fxo_keep;
+static int g_fxo_live; /* the pressure passed the upper mark */
+static struct FxoSlot {
+	uint32_t owner, n, peak;
+} g_fxo[FXO_SLOTS];
+static uint32_t g_fxo_used, g_fxo_skipped;
+
+static struct FxoSlot *pe_fxo_slot(uint32_t owner)
+{
+	uint32_t i = (owner * 2654435761u) >> 24;
+
+	for (uint32_t k = 0; k < FXO_SLOTS; ++k, i = (i + 1) % FXO_SLOTS) {
+		if (g_fxo[i].owner == owner)
+			return &g_fxo[i];
+		if (!g_fxo[i].owner) {
+			if (g_fxo_used >= FXO_SLOTS / 2)
+				return NULL;
+			g_fxo_used++;
+			g_fxo[i].owner = owner;
+			return &g_fxo[i];
+		}
+	}
+	return NULL;
+}
+
+/* 1 when this element of its owner is left out. */
+static int pe_fxo_skip(uint32_t e)
+{
+	uint32_t ref = rd32(e + 0xfcu), owner = ref ? rd32(ref) : 0;
+	struct FxoSlot *o = owner ? pe_fxo_slot(owner) : NULL;
+
+	if (!o)
+		return 0;
+	o->n++;
+	if (!g_fxo_live || o->peak <= g_fxo_keep)
+		return 0;
+	return ((e * 2654435761u) >> 24) * o->peak >= 256u * g_fxo_keep;
+}
+
+static void pe_fxo_frame(void)
+{
+	static uint32_t frames;
+
+	if (!g_fxo_keep)
+		return;
+	if (g_pe_pressure.level >= 0.5f)
+		g_fxo_live = 1;
+	else if (g_pe_pressure.level < 0.15f)
+		g_fxo_live = 0;
+	/* Owners come and go: start again when the table is half full. */
+	if (g_fxo_used >= FXO_SLOTS / 2 && !(++frames % 64u)) {
+		memset(g_fxo, 0, sizeof(g_fxo));
+		g_fxo_used = 0;
+		return;
+	}
+	for (uint32_t i = 0; i < FXO_SLOTS; ++i) {
+		struct FxoSlot *o = &g_fxo[i];
+
+		if (o->n >= o->peak)
+			o->peak = o->n;
+		else if (o->peak)
+			o->peak--;
+		o->n = 0;
+	}
+}
+
 static void pe_fx_draw_cap(Guest *g)
 {
 	g_fxd_n++;
 	g_fxd_calls++;
 	if (g_fxd_log)
 		pe_fxd_note(g->ecx);
+	if (g_fxo_keep && pe_fxo_skip(g->ecx)) {
+		g_fxo_skipped++;
+		rt_return(g, g->eax, 0);
+		return;
+	}
 	if (g_fxd_last > g_fxd_cap) {
 		g_fxd_acc += g_fxd_cap;
 		if (g_fxd_acc < g_fxd_last) {
@@ -621,6 +699,7 @@ static void pe_fxd_frame(void)
 	g_fxd_last = g_fxd_n;
 	g_fxd_n = 0;
 	g_fxd_acc = 0;
+	pe_fxo_frame();
 }
 
 static int pe_fxd_log(char *out, size_t n)
@@ -629,9 +708,10 @@ static int pe_fxd_log(char *out, size_t n)
 		return 0;
 	if (g_fxd_log)
 		pe_fxd_kinds_log();
-	int o = snprintf(out, n, "; effect draws %u, skipped %u", g_fxd_calls,
-			 g_fxd_skipped);
-	g_fxd_calls = g_fxd_skipped = 0;
+	int o = snprintf(out, n, "; effect draws %u, skipped %u, by owner %u%s",
+			 g_fxd_calls, g_fxd_skipped, g_fxo_skipped,
+			 g_fxo_live ? " (on)" : "");
+	g_fxd_calls = g_fxd_skipped = g_fxo_skipped = 0;
 	return o;
 }
 
@@ -639,10 +719,17 @@ static void pe_fxd_setup(void)
 {
 	g_fxd_cap = (uint32_t)pe_env("FFXI_PS2_FXDRAWS", 0, 100000, 0);
 	g_fxd_log = pe_env("FFXI_PS2_FXDRAWS_LOG", 0, 1, 0);
-	if (!g_fxd_cap && !g_fxd_log)
+	g_fxo_keep = (uint32_t)pe_env("FFXI_PS2_FXOWNER", 0, 255, 0);
+	if (!g_fxd_cap && !g_fxd_log && !g_fxo_keep)
 		return;
 	if (!g_fxd_cap)
 		g_fxd_cap = UINT32_MAX;
+	if (g_fxo_keep) {
+		pe_pressure_setup();
+		fprintf(stderr,
+			"[ps2eng] effect draws: about %u an owner under pressure (FFXI_PS2_FXOWNER; 0 all)\n",
+			g_fxo_keep);
+	}
 	rt_wrap_fx_draw_cap = pe_fx_draw_cap;
 	g_pe_any = 1;
 	if (g_fxd_cap != UINT32_MAX)
