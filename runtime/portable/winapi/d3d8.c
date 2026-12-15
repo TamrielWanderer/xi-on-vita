@@ -11701,8 +11701,9 @@ static int front_same(Shim fn, Guest *g)
 	return 0;
 }
 
-static void defer(Guest *g, Shim fn, uint32_t nwords, const uint32_t *barg,
-		  const uint32_t *bbytes, unsigned nblobs)
+/* checked: the caller ran front_same for this call, and it was not the same. */
+static void defer_from(Guest *g, Shim fn, uint32_t nwords, const uint32_t *barg,
+		       const uint32_t *bbytes, unsigned int nblobs, int checked)
 {
 	/* the sky's occlusion probe, as IDirect3DDevice8_DrawPrimitiveUP sees it (transformed vertices at the sky's depth),
      * for probe_lock_now */
@@ -11725,7 +11726,7 @@ static void defer(Guest *g, Shim fn, uint32_t nwords, const uint32_t *barg,
 			FRONT_FLUSH();
 	}
 	D3DW_AT("worker call: same check");
-	if (front_same(fn, g)) {
+	if (!checked && front_same(fn, g)) {
 		g->eax = D3D_OK;
 		g->esp += 4u + 4u * nwords;
 		return;
@@ -11786,6 +11787,32 @@ static void defer(Guest *g, Shim fn, uint32_t nwords, const uint32_t *barg,
 	g->esp += 4u + 4u * nwords;
 }
 
+static void defer(Guest *g, Shim fn, uint32_t nwords, const uint32_t *barg,
+		  const uint32_t *bbytes, unsigned int nblobs)
+{
+	defer_from(g, fn, nwords, barg, bbytes, nblobs, 0);
+}
+
+/*
+ * A front of a call that only stores a state. Most of the game's set what
+ * is set already (front_same), so that check comes before all of defer's.
+ * None of defer's flushes are for these calls.
+ */
+#define FRONT_STATE(m, n)                                                 \
+	static void F_##m(Guest *g)                                       \
+	{                                                                 \
+		if (!defer_on()) {                                        \
+			IDirect3DDevice8_##m(g);                          \
+			return;                                           \
+		}                                                         \
+		if (front_same(IDirect3DDevice8_##m, g)) {                \
+			g->eax = D3D_OK;                                  \
+			g->esp += 4u + 4u * (n);                          \
+			return;                                           \
+		}                                                         \
+		defer_from(g, IDirect3DDevice8_##m, n, NULL, NULL, 0, 1); \
+	}
+
 /* a front: method m, n argument words, its pointer arguments' sizes (arg, bytes), 0-2 of them */
 #define FRONT(m, n)                                               \
 	static void F_##m(Guest *g)                               \
@@ -11818,9 +11845,9 @@ static void defer(Guest *g, Shim fn, uint32_t nwords, const uint32_t *barg,
 	}
 #define CAP(x, most) ((x) < (most) ? (x) : (most))
 
-FRONT(SetRenderState, 3)
-FRONT(SetTextureStageState, 4)
-FRONT(SetTexture, 3)
+FRONT_STATE(SetRenderState, 3)
+FRONT_STATE(SetTextureStageState, 4)
+FRONT_STATE(SetTexture, 3)
 /* The transforms as the game set them, kept on its thread too (fxf), so GetTransform - ~100 a frame - needn't wait
  * for the worker: a transform is known here once set (not inside a state block's recording) and unknown again after
  * a state block that holds it is applied, or the device is made or reset */
