@@ -205,6 +205,10 @@ full at 66 ms. `FFXI_PS2_FRAME_ROOM` and `FFXI_PS2_FRAME_SLOW` in
 `run.args` set other times, 50 and 150 on other ports.
 `FFXI_PS2_FXDENSITY=0` leaves effects whole.
 
+`FFXI_PS2_FXDRAWS=150` is a test switch, off by default. It draws about
+that many effect elements a frame and skips the rest evenly. The Bastok
+airship alone is about 420.
+
 ## The zone drawn natively
 
 The body of the game's DrawBGModel runs as C (`host/gxworld.c`, the

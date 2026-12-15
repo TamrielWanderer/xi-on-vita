@@ -487,6 +487,84 @@ static void pe_magic_setup(void)
 #endif
 
 /*
+ * A cap on effect draws a frame (FFXI_PS2_FXDRAWS, 0 none). The wrap is on
+ * the one draw entry of every effect element. Over the cap, draws are
+ * skipped evenly through the frame's list, by the last frame's count. A
+ * skipped call returns at once, as the game's own does for a hidden element.
+ */
+#if defined(HAVE_PS2ENG_FRAME) && defined(FFXI_WRAP_FX_DRAW_CAP)
+#define HAVE_PS2ENG_FXDRAWS 1
+extern GuestFn rt_wrap_fx_draw_cap;
+extern const GuestFn rt_orig_fx_draw_cap;
+static uint32_t g_fxd_cap;
+/* This frame's calls, the last frame's, and the even skip's remainder. */
+static uint32_t g_fxd_n, g_fxd_last, g_fxd_acc;
+static uint32_t g_fxd_calls, g_fxd_skipped; /* since the last line */
+
+static void pe_fx_draw_cap(Guest *g)
+{
+	g_fxd_n++;
+	g_fxd_calls++;
+	if (g_fxd_last > g_fxd_cap) {
+		g_fxd_acc += g_fxd_cap;
+		if (g_fxd_acc < g_fxd_last) {
+			g_fxd_skipped++;
+			rt_return(g, g->eax, 0);
+			return;
+		}
+		g_fxd_acc -= g_fxd_last;
+	}
+	rt_orig_fx_draw_cap(g);
+}
+
+static void pe_fxd_frame(void)
+{
+	g_fxd_last = g_fxd_n;
+	g_fxd_n = 0;
+	g_fxd_acc = 0;
+}
+
+static int pe_fxd_log(char *out, size_t n)
+{
+	if (!g_fxd_cap)
+		return 0;
+	int o = snprintf(out, n, "; effect draws %u, skipped %u", g_fxd_calls,
+			 g_fxd_skipped);
+	g_fxd_calls = g_fxd_skipped = 0;
+	return o;
+}
+
+static void pe_fxd_setup(void)
+{
+	g_fxd_cap = (uint32_t)pe_env("FFXI_PS2_FXDRAWS", 0, 100000, 0);
+	if (!g_fxd_cap)
+		return;
+	rt_wrap_fx_draw_cap = pe_fx_draw_cap;
+	g_pe_any = 1;
+	fprintf(stderr,
+		"[ps2eng] effect draws: at most about %u a frame (FFXI_PS2_FXDRAWS; 0 none)\n",
+		g_fxd_cap);
+}
+#else
+static inline void pe_fxd_frame(void)
+{
+}
+static inline int pe_fxd_log(char *out, size_t n)
+{
+	(void)out;
+	(void)n;
+	return 0;
+}
+static void pe_fxd_setup(void)
+{
+	if (getenv("FFXI_PS2_FXDRAWS"))
+		fprintf(stderr,
+			"[ps2eng] build %s has no fx_draw_cap wrap: FFXI_PS2_FXDRAWS does nothing\n",
+			FFXI_BUILD);
+}
+#endif
+
+/*
  * Effects in a fixed budget (FFXI_PS2_FXBUDGET). Two wraps:
  *   fx_elem_alloc  the element allocator runs as it is; its block is noted
  *                  as in the effects' heap (the second pair of
@@ -748,7 +826,8 @@ static void pe_log(uint64_t now)
 			 (now - last) / 1000.0, g_pe_frames);
 	int (*const part[])(char *, size_t) = { pe_pressure_log, pe_pose_log,
 						pe_fx_log,	 pe_magic_log,
-						pe_budget_log,	 pe_opens_log };
+						pe_budget_log,	 pe_opens_log,
+						pe_fxd_log };
 	for (size_t i = 0; i < sizeof(part) / sizeof(part[0]); ++i) {
 		o = o < (int)sizeof(line) ? o : (int)sizeof(line) - 1;
 		o += part[i](line + o, sizeof(line) - (size_t)o);
@@ -766,6 +845,7 @@ static void ps2_frame(Guest *g)
 	pe_pressure_frame(g_pe_now_ms);
 	pe_pose_frame();
 	pe_fx_frame();
+	pe_fxd_frame();
 	pe_opens_frame();
 	resfree_frame();
 	pe_log(g_pe_now_ms);
@@ -781,6 +861,7 @@ static void setup_ps2_engine(void)
 	pe_fx_setup();
 	pe_magic_setup();
 	pe_budget_setup();
+	pe_fxd_setup();
 	pe_opens_setup();
 	resfree_setup();
 #if defined(HAVE_PS2ENG_FRAME)
