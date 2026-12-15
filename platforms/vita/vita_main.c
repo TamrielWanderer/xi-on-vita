@@ -50,9 +50,10 @@ int main(int argc, char **argv);
  */
 /*
  * The C heap is taken whole at start and is lost to the guest. The most
- * seen in use is 25 MB.
+ * seen in use is 37 MB, in the world. Going back to the title screen
+ * then needs more for the render queue's batches.
  */
-unsigned int _newlib_heap_size_user = 40 * MB;
+unsigned int _newlib_heap_size_user = 48 * MB;
 unsigned int sceUserMainThreadStackSize = 2 * MB;
 
 /*
