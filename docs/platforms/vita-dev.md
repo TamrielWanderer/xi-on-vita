@@ -131,7 +131,7 @@ in the world went from about 11 to 14 fps.
 
 - A new thread's stack may use the headroom kept free for stacks. Each
   later thread commits 1 MB of stack.
-- The C heap is 40 MB. The game's 218 MB startup pool is refused, and
+- The C heap is 48 MB. The game's 218 MB startup pool is refused, and
   its data pool is smaller (`FFXI_POOL_DATA_MB`).
 - The guest window is backed in 256 KB units. A unit holds all its
   memory while one page is in use. With 1 MB units about 51 MB was lost
