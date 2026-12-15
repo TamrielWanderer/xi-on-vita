@@ -31,7 +31,8 @@
 #include <immintrin.h>
 #elif defined(__SSE2__)
 #include <emmintrin.h>
-#elif defined(__aarch64__) && !defined(__BIG_ENDIAN__)
+#elif (defined(__aarch64__) && !defined(__BIG_ENDIAN__)) || \
+	(defined(__arm__) && defined(__ARM_NEON))
 #include <arm_neon.h>
 #endif
 
@@ -1051,6 +1052,29 @@ RT_INLINE void rt_xform3(unsigned char *gb, unsigned cw, uint32_t m, uint32_t v,
 			return;
 		}
 #endif
+	}
+#elif defined(__arm__) && defined(__ARM_NEON)
+	/*
+	 * 32-bit ARM at the x87's 24-bit precision, with the SSE path's rule
+	 * for overlaps. There is no fused multiply-add here, so each lane
+	 * rounds as the loop below does. NEON rounds denormals to zero.
+	 */
+	if (((cw >> 8) & 3u) == 0u && (uint32_t)(out - v) >= 12u &&
+	    (uint32_t)(v - out) >= 12u && (uint32_t)(out - m) >= 64u &&
+	    (uint32_t)(m - out) >= 12u) {
+		const float *mp = (const float *)GUEST_PTR_B(gb, m);
+		const float *vp = (const float *)GUEST_PTR_B(gb, v);
+		float t[4];
+		float32x4_t a = vaddq_f32(
+			vmulq_f32(vld1q_f32(mp + 8), vld1q_dup_f32(vp + 2)),
+			vmulq_f32(vld1q_f32(mp + 4), vld1q_dup_f32(vp + 1)));
+
+		a = vaddq_f32(a, vmulq_f32(vld1q_dup_f32(vp), vld1q_f32(mp)));
+		if (point)
+			a = vaddq_f32(a, vld1q_f32(mp + 12));
+		vst1q_f32(t, a);
+		memcpy(GUEST_PTR_B(gb, out), t, 12);
+		return;
 	}
 #endif
 	for (uint32_t k = 0; k < 3; ++k) {

@@ -54,6 +54,9 @@
 	(defined(_M_IX86_FP) && _M_IX86_FP >= 2)
 #include <emmintrin.h>
 #define KZF_HAVE_SSE2 1
+#elif defined(__arm__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#define KZF_HAVE_NEON 1
 #endif
 
 #define NB KZPOSE_MAX_BONES
@@ -515,6 +518,29 @@ static void mat_mul_sse2(float *T, const float *A, const float *B)
 	}
 }
 static const int g_ps;
+#elif defined(KZF_HAVE_NEON)
+/*
+ * 32-bit ARM, which has no fused multiply-add here, so each lane is
+ * mat_mul_c's sum. NEON rounds denormals to zero.
+ */
+static void mat_mul_neon(float *T, const float *A, const float *B)
+{
+	float32x4_t b0 = vld1q_f32(B);
+	float32x4_t b1 = vld1q_f32(B + 4);
+	float32x4_t b2 = vld1q_f32(B + 8);
+	float32x4_t b3 = vld1q_f32(B + 12);
+
+	for (int r = 0; r < 4; ++r) {
+		const float *ar = A + 4 * r;
+		float32x4_t v = vmulq_f32(b0, vld1q_dup_f32(ar));
+
+		v = vaddq_f32(vmulq_f32(b1, vld1q_dup_f32(ar + 1)), v);
+		v = vaddq_f32(vmulq_f32(b2, vld1q_dup_f32(ar + 2)), v);
+		v = vaddq_f32(vmulq_f32(b3, vld1q_dup_f32(ar + 3)), v);
+		vst1q_f32(T + 4 * r, v);
+	}
+}
+static const int g_ps;
 #else
 static const int g_ps;
 #endif
@@ -528,6 +554,9 @@ static inline void mat_mul(float *T, const float *A, const float *B)
 	}
 #elif defined(KZF_HAVE_SSE2)
 	mat_mul_sse2(T, A, B);
+	return;
+#elif defined(KZF_HAVE_NEON)
+	mat_mul_neon(T, A, B);
 	return;
 #endif
 	mat_mul_c(T, A, B);
@@ -554,7 +583,7 @@ int kzpose_fast_selftest(char *why, unsigned int nwhy)
 {
 	if (why && nwhy)
 		why[0] = 0;
-#if defined(KZF_HAVE_PS) || defined(KZF_HAVE_SSE2)
+#if defined(KZF_HAVE_PS) || defined(KZF_HAVE_SSE2) || defined(KZF_HAVE_NEON)
 	/*
 	 * rotations and scales with translations, as the bones have them; T = A
 	 * x B apart, and in A's place
@@ -578,6 +607,8 @@ int kzpose_fast_selftest(char *why, unsigned int nwhy)
 		mat_mul_c(T1, A, B);
 #if defined(KZF_HAVE_PS)
 		mat_mul_ps(T2, A, B);
+#elif defined(KZF_HAVE_NEON)
+		mat_mul_neon(T2, A, B);
 #else
 		mat_mul_sse2(T2, A, B);
 #endif
@@ -590,6 +621,8 @@ int kzpose_fast_selftest(char *why, unsigned int nwhy)
 			mat_mul_c(T1, T1, B);
 #if defined(KZF_HAVE_PS)
 			mat_mul_ps(T2, T2, B);
+#elif defined(KZF_HAVE_NEON)
+			mat_mul_neon(T2, T2, B);
 #else
 			mat_mul_sse2(T2, T2, B);
 #endif

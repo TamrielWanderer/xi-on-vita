@@ -38,6 +38,13 @@
 #include "kzpose_core.h"
 #include "runtime.h"
 
+/* What the log calls host/kzpose_fast.c's product without paired singles. */
+#if defined(__arm__) && defined(__ARM_NEON)
+#define KZPOSE_PLAIN "on NEON"
+#else
+#define KZPOSE_PLAIN "scalar"
+#endif
+
 #if defined(FFXI_WRAP_KZ_POSE) && defined(FFXI_KZ_BONES) &&         \
 	defined(FFXI_KZ_STATIC_INIT) && defined(FFXI_KZ_D_ZERO) &&  \
 	defined(FFXI_KZ_RES_MGR) && defined(FFXI_KZ_LOOKAT_REST) && \
@@ -131,7 +138,7 @@ static int fast_ensure(void)
 		fprintf(stderr,
 			"[kzpose] level 2: single precision, the 4x4 products %s%s%s\n",
 			got  ? "by paired singles (their self-test passed)" :
-			want ? "scalar" :
+			want ? KZPOSE_PLAIN :
 			       "scalar (FFXI_KZPOSE_PS=0)",
 			why[0] ? ": the paired singles' self-test failed, " :
 				 "",
