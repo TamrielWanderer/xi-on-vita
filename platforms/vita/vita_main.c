@@ -585,6 +585,11 @@ int main(int argc, char **argv)
 	 */
 	setenv("FFXI_PS2_FRAME_ROOM", "33", 0);
 	setenv("FFXI_PS2_FRAME_SLOW", "66", 0);
+	/*
+	 * Under that pressure a busy effect emitter draws about 12 elements.
+	 * The Bastok airship is 12 emitters of up to 45.
+	 */
+	setenv("FFXI_PS2_FXOWNER", "12", 0);
 	setenv("FFXI_VITA_SAMPLE", "1", 0);
 	/* Memory and progress every 10 seconds; the sampler logs with it. */
 	setenv("FFXI_VITA_MEMLOG", "1", 0);
