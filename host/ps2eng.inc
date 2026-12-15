@@ -501,10 +501,109 @@ static uint32_t g_fxd_cap;
 static uint32_t g_fxd_n, g_fxd_last, g_fxd_acc;
 static uint32_t g_fxd_calls, g_fxd_skipped; /* since the last line */
 
+/*
+ * FFXI_PS2_FXDRAWS_LOG=1: what the elements drawn are, for choosing which to
+ * cap. A kind is the element's class, its blend type and its owner.
+ */
+#define FXD_KINDS 48
+#define FXD_TAGS 4
+static int g_fxd_log;
+static struct FxdKind {
+	uint32_t vt, owner, blend, flags, n;
+	float dist, dist_min;
+	char tag[FXD_TAGS][5];
+} g_fxd_kind[FXD_KINDS];
+static uint32_t g_fxd_kinds, g_fxd_lost;
+
+/* Words that read as four letters or digits: the game's resource names. */
+static void pe_fxd_tags(struct FxdKind *k, uint32_t at, uint32_t len)
+{
+	int n = 0;
+
+	while (n < FXD_TAGS && k->tag[n][0])
+		n++;
+	for (uint32_t o = 0; o < len && n < FXD_TAGS; o += 4) {
+		char c[4];
+		int ok = 1;
+
+		memcpy(c, GUEST_PTR(at + o), 4);
+		for (int i = 0; i < 4; ++i)
+			ok &= (c[i] >= 'a' && c[i] <= 'z') ||
+			      (c[i] >= '0' && c[i] <= '9') || c[i] == '_';
+		if (ok)
+			memcpy(k->tag[n++], c, 4);
+	}
+}
+
+static void pe_fxd_note(uint32_t e)
+{
+	uint32_t ref = rd32(e + 0xfcu), owner = ref ? rd32(ref) : 0;
+	uint32_t vt = rd32(e) - RD, blend = rd16(e + 0x16cu) & 0xffu;
+	struct FxdKind *k = NULL;
+	float d = -1.0f;
+
+	for (uint32_t i = 0; i < g_fxd_kinds && !k; ++i)
+		if (g_fxd_kind[i].vt == vt && g_fxd_kind[i].owner == owner &&
+		    g_fxd_kind[i].blend == blend)
+			k = &g_fxd_kind[i];
+	if (!k) {
+		if (g_fxd_kinds == FXD_KINDS) {
+			g_fxd_lost++;
+			return;
+		}
+		k = &g_fxd_kind[g_fxd_kinds++];
+		memset(k, 0, sizeof(*k));
+		k->vt = vt, k->owner = owner, k->blend = blend;
+		k->flags = rd32(e + 0x10cu);
+		k->dist_min = 1e30f;
+		pe_fxd_tags(k, e, 0x180u);
+		if (owner)
+			pe_fxd_tags(k, owner, 0xe0u);
+	}
+#if defined(FFXI_POSE_CAMERA)
+	uint32_t scene = rd32(FFXI_POSE_CAMERA + RD),
+		 cam = scene ? rd32(scene + 0x50u) : 0;
+	if (cam) {
+		float dx = rdf32(e + 0xd0u) - rdf32(cam + 0x44u),
+		      dy = rdf32(e + 0xd4u) - rdf32(cam + 0x48u),
+		      dz = rdf32(e + 0xd8u) - rdf32(cam + 0x4cu);
+		d = sqrtf(dx * dx + dy * dy + dz * dz);
+	}
+#endif
+	k->n++;
+	k->dist += d;
+	k->dist_min = d < k->dist_min ? d : k->dist_min;
+}
+
+static void pe_fxd_kinds_log(void)
+{
+	fprintf(stderr,
+		"[ps2eng] effect kinds: %u, %u draws not counted; class, blend, flags, owner, draws, mean and least distance, names\n",
+		g_fxd_kinds, g_fxd_lost);
+	for (int shown = 0; shown < 16; ++shown) {
+		struct FxdKind *k = NULL;
+
+		for (uint32_t i = 0; i < g_fxd_kinds; ++i)
+			if (g_fxd_kind[i].n && (!k || g_fxd_kind[i].n > k->n))
+				k = &g_fxd_kind[i];
+		if (!k)
+			break;
+		fprintf(stderr,
+			"[ps2eng]   %08x %02x %08x %08x: %u, %.0f, %.0f, %s %s %s %s\n",
+			k->vt, k->blend, k->flags, k->owner, k->n,
+			(double)(k->dist / (float)k->n), (double)k->dist_min,
+			k->tag[0], k->tag[1], k->tag[2], k->tag[3]);
+		k->n = 0;
+	}
+	g_fxd_kinds = g_fxd_lost = 0;
+}
+
 static void pe_fx_draw_cap(Guest *g)
 {
 	g_fxd_n++;
 	g_fxd_calls++;
+	if (g_fxd_log)
+		pe_fxd_note(g->ecx);
 	if (g_fxd_last > g_fxd_cap) {
 		g_fxd_acc += g_fxd_cap;
 		if (g_fxd_acc < g_fxd_last) {
@@ -526,8 +625,10 @@ static void pe_fxd_frame(void)
 
 static int pe_fxd_log(char *out, size_t n)
 {
-	if (!g_fxd_cap)
+	if (!g_fxd_cap && !g_fxd_log)
 		return 0;
+	if (g_fxd_log)
+		pe_fxd_kinds_log();
 	int o = snprintf(out, n, "; effect draws %u, skipped %u", g_fxd_calls,
 			 g_fxd_skipped);
 	g_fxd_calls = g_fxd_skipped = 0;
@@ -537,13 +638,20 @@ static int pe_fxd_log(char *out, size_t n)
 static void pe_fxd_setup(void)
 {
 	g_fxd_cap = (uint32_t)pe_env("FFXI_PS2_FXDRAWS", 0, 100000, 0);
-	if (!g_fxd_cap)
+	g_fxd_log = pe_env("FFXI_PS2_FXDRAWS_LOG", 0, 1, 0);
+	if (!g_fxd_cap && !g_fxd_log)
 		return;
+	if (!g_fxd_cap)
+		g_fxd_cap = UINT32_MAX;
 	rt_wrap_fx_draw_cap = pe_fx_draw_cap;
 	g_pe_any = 1;
-	fprintf(stderr,
-		"[ps2eng] effect draws: at most about %u a frame (FFXI_PS2_FXDRAWS; 0 none)\n",
-		g_fxd_cap);
+	if (g_fxd_cap != UINT32_MAX)
+		fprintf(stderr,
+			"[ps2eng] effect draws: at most about %u a frame (FFXI_PS2_FXDRAWS; 0 none)\n",
+			g_fxd_cap);
+	if (g_fxd_log)
+		fprintf(stderr,
+			"[ps2eng] effect draws: their kinds logged (FFXI_PS2_FXDRAWS_LOG)\n");
 }
 #else
 static inline void pe_fxd_frame(void)

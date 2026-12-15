@@ -207,7 +207,9 @@ full at 66 ms. `FFXI_PS2_FRAME_ROOM` and `FFXI_PS2_FRAME_SLOW` in
 
 `FFXI_PS2_FXDRAWS=150` is a test switch, off by default. It draws about
 that many effect elements a frame and skips the rest evenly. The Bastok
-airship alone is about 420.
+airship alone is about 420. `FFXI_PS2_FXDRAWS_LOG=1` lists the kinds of
+element drawn in each `[ps2eng]` period: class, blend, owner, distance
+and any four-letter names found in them.
 
 ## The zone drawn natively
 
