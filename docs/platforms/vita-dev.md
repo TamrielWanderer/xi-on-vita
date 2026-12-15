@@ -197,6 +197,14 @@ result is rounded to the control word's precision.
   the Tab target's pick once looped forever between two targets at the
   same distance (see `CreateDevice` in `d3d8.c`).
 
+## Less detail when frames run slow
+
+The PS2 client's limits (`host/ps2eng.inc`) thin effects and skip far
+poses by a pressure. On the Vita it starts at frames of 33 ms and is
+full at 66 ms. `FFXI_PS2_FRAME_ROOM` and `FFXI_PS2_FRAME_SLOW` in
+`run.args` set other times, 50 and 150 on other ports.
+`FFXI_PS2_FXDENSITY=0` leaves effects whole.
+
 ## The zone drawn natively
 
 The body of the game's DrawBGModel runs as C (`host/gxworld.c`, the
