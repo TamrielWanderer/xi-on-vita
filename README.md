@@ -68,17 +68,18 @@ game can use the fourth core.
 | Area | Status |
 | --- | --- |
 | Build | The VPK builds on a PC with VitaSDK. You supply your own game files. Nothing from Square Enix is in this repo or in CI. |
+| Install | `install-vita.bat` (release 0.2) copies the app, the settings and the game to the card and writes the recommended settings to `run.args`: GPU skinning, the second drawing thread and a 40 MB data pool. See the [install steps](docs/platforms/vita.md). |
 | Start and sign-in | Works: title screen, sign-in, character select. |
 | In the world | Works: running around, changing zones and fighting. Logging out to the title screen no longer crashes. |
 | Crowds | The PS2 client's limits are in: at most 15 characters drawn, only the nearest actors kept active, off-screen characters not animated. Effects thin out when the game runs under 30 fps, and busy effects such as the Bastok airship are capped. |
 | Graphics | The GXM renderer draws the world, characters and menus. The zone's scenery is drawn natively. Characters are skinned on NEON, or on the GPU with `FFXI_SCENE_CHARS=1` in `run.args`. A few effects are still missing (depth bias, region clip). |
-| Speed | 32 to 37 fps in open areas, 24 to 25 in towns, about 16 while the Bastok airship passes. The gains came from faster translated code, NEON math, native scenery and less waiting between threads. The goal is a steady 30. |
+| Speed | 32 to 37 fps in open areas, 24 to 25 in towns, about 16 while the Bastok airship passes. The gains came from faster translated code, NEON math, native scenery and less waiting between threads. Some places still drop well below that, such as entering shops in Bastok. The goal is a steady 30. |
 | Sound | Title music plays. Sound in the world is not confirmed yet. |
 | Game data | The game files can be stored compressed with no loss: about 7.8 GB, down from about 15 GB. Loading is slower than with a plain copy. |
 | Screen | Locked to the Vita's 960x544. |
-| Chat | Not usable yet. There is no way to type on the console. |
+| Chat | Type with the game's own on-screen keyboard. The Vita's system keyboard is not used. |
 | Memory | The out-of-memory crashes are fixed. New threads have room to start, the game's data pool is smaller, and memory lost to fragmentation fell from about 51 MB to 10 to 20 MB. Changing zones no longer crashes. |
-| Second core for drawing | `FFXI_D3D_WORKER=1` in `run.args` runs the drawing on a second thread. The black screen and the hang at startup with it on came from a compiler bug, which is fixed. `install-vita.bat` still writes `FFXI_D3D_WORKER=0`. |
+| Second core for drawing | `FFXI_D3D_WORKER=1` in `run.args` runs the drawing on a second thread. The black screen and the hang at startup with it on came from a compiler bug, which is fixed. `install-vita.bat` turns it on. |
 
 > [!NOTE]
 > Testing is held back by storage problems on the test console. The memory
