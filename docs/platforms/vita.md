@@ -67,8 +67,18 @@ from VitaShell again.
 The game adds `settings.reg`, the `data` folder and `host64.log` there
 when it runs.
 
-`run.args` keeps the lines you added. `FFXI_D3D_WORKER=0` is always
-written: the second drawing thread hangs at startup.
+`run.args` keeps the lines you added. The installer adds the port's
+recommended settings where `run.args` has none:
+
+```
+FFXI_SCENE_CHARS=1
+FFXI_SCENELOG=1
+FFXI_POOL_DATA_MB=40
+FFXI_D3D_WORKER=1
+```
+
+Release 0.1 wrote `FFXI_D3D_WORKER=0`. The installer turns it back on.
+[vita-dev.md](vita-dev.md) says what each setting does.
 
 ## A smaller copy of the game
 

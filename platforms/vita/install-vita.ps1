@@ -22,8 +22,10 @@ in a checkout of the repository. A compressed copy of the game made by
 build_vita.py setup, in data\xi-on-anything beside this script, is used
 before the PC's own install.
 
-The D3D worker hangs at startup, so run.args always gets
-FFXI_D3D_WORKER=0. Every other line already in run.args is kept.
+run.args gets the port's recommended settings ($Recommended below).
+A setting already in run.args keeps its value, and every other line is
+kept. FFXI_D3D_WORKER=0 is the one exception: release 0.1 wrote it for
+a hang that is fixed, so it is turned back on.
 #>
 param(
     [string]$Card,
@@ -42,6 +44,12 @@ $Log = Join-Path $Here 'install-vita.log'
 $AppDir = 'data\xi-on-anything'
 $GameName = 'FINAL FANTASY XI'
 $Packed = 'XIZFILE1'
+$Recommended = [ordered]@{
+    'FFXI_SCENE_CHARS' = '1'
+    'FFXI_SCENELOG' = '1'
+    'FFXI_POOL_DATA_MB' = '40'
+    'FFXI_D3D_WORKER' = '1'
+}
 
 function Ask($question, $default) {
     if ($Yes) { return $default }
@@ -194,11 +202,13 @@ function New-RunArgs($old) {
     $kept = @()
     for ($i = 0; $i -lt $old.Count; $i++) {
         if ($answers.Contains($old[$i])) { $i++; continue }
-        if ($old[$i] -like 'FFXI_D3D_WORKER=*') { continue }
+        if ($old[$i] -eq 'FFXI_D3D_WORKER=0') { continue }
         $kept += $old[$i]
     }
-    if (-not ($kept -like 'FFXI_SCENE_CHARS=*')) { $kept += 'FFXI_SCENE_CHARS=1' }
-    return $new + $kept + @('FFXI_D3D_WORKER=0')
+    foreach ($name in $Recommended.Keys) {
+        if (-not ($kept -like "$name=*")) { $kept += "$name=$($Recommended[$name])" }
+    }
+    return $new + $kept
 }
 
 function Copy-Settings($app) {
