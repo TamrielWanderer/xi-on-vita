@@ -82,5 +82,10 @@ void input_hold_pads(int hold);
  * order: iOS's touch controls (host/touch.c) over a controller that is connected but not in use.
  * 0: SDL's order. */
 void input_prefer_pad(uint32_t id);
+/*
+ * Buttons the host keeps for itself (bit n: SDL_GamepadButton n). The game
+ * reads them as up.
+ */
+void input_keep_buttons(uint32_t bits);
 int input_pad_state(int index, PadState *out);
 const char *input_pad_name(int index);

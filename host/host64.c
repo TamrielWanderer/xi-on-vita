@@ -184,6 +184,8 @@ void touch_frame(
 	int in_game); /* touch.c: the touch controls, each frame of the game */
 #elif defined(__SWITCH__)
 #include <SDL3/SDL.h> /* the chat line's keyboard */
+#elif defined(__vita__)
+#include "plat_vita.h" /* the chat line's keyboard */
 #endif
 #include "build.h" /* FFXI_VERSION */
 
@@ -2027,6 +2029,8 @@ static void present_hook(void)
 	extern void switch_clock_frame(
 		void); /* switch_main.c: the loading boost, the CPU's clock */
 	switch_clock_frame();
+#elif defined(__vita__)
+	vita_keyboard_frame();
 #endif
 #if defined(__EMSCRIPTEN__)
 	extern void web_frame(void); /* sdl_web.c */

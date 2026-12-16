@@ -33,8 +33,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <psp2/common_dialog.h>
 #include <psp2/display.h>
 #include <psp2/gxm.h>
+#include <psp2/ime_dialog.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/modulemgr.h>
@@ -45,6 +47,7 @@
 #include "../plat.h"
 #include "gfx_cg.h"
 #include "gfx_gxm_chars.h"
+#include "plat_vita.h"
 #include "runtime.h"
 
 #define DISPLAY_W 960u
@@ -2487,6 +2490,41 @@ void gfx_clear(uint32_t nrects, const int32_t *rects, uint32_t flags,
 }
 
 /* --- present --- */
+/*
+ * The system keyboard (platforms/vita/vita_ime.c) draws itself over the
+ * frame here. It needs a depth buffer of the screen's size, kept only
+ * while the keyboard is up.
+ */
+static void dialog_draw(void)
+{
+	static void *depth;
+	SceCommonDialogUpdateParam p;
+
+	if (!vita_keyboard_shown()) {
+		gmem_free_later(depth);
+		depth = NULL;
+		return;
+	}
+	if (!depth)
+		depth = gmem_alloc(4 * ALIGN_UP(DISPLAY_W, SCE_GXM_TILE_SIZEX) *
+				   ALIGN_UP(DISPLAY_H, SCE_GXM_TILE_SIZEY));
+	if (!depth) {
+		LOG("no memory to draw the keyboard\n");
+		sceImeDialogAbort();
+		return;
+	}
+	memset(&p, 0, sizeof(p));
+	p.renderTarget.colorFormat = SCE_GXM_COLOR_FORMAT_A8B8G8R8;
+	p.renderTarget.surfaceType = SCE_GXM_COLOR_SURFACE_LINEAR;
+	p.renderTarget.width = DISPLAY_W;
+	p.renderTarget.height = DISPLAY_H;
+	p.renderTarget.strideInPixels = DISPLAY_STRIDE;
+	p.renderTarget.colorSurfaceData = g_disp_mem[g_back];
+	p.renderTarget.depthSurfaceData = depth;
+	p.displaySyncObject = g_disp_sync[g_back];
+	sceCommonDialogUpdate(&p);
+}
+
 void gfx_present(GfxTex *bb)
 {
 	uint64_t t0 = gfx_now_ns();
@@ -2527,6 +2565,7 @@ void gfx_present(GfxTex *bb)
 	}
 	EARLY(3, "present %u, back buffer %ux%u\n", (unsigned int)g_frame,
 	      bb ? (unsigned int)bb->w : 0, bb ? (unsigned int)bb->h : 0);
+	dialog_draw();
 	data.addr = g_disp_mem[g_back];
 	sceGxmDisplayQueueAddEntry(g_disp_sync[g_front], g_disp_sync[g_back],
 				   &data);

@@ -55,6 +55,23 @@ or account, or when a copy stopped half way. It copies only what
 changed and never deletes anything on the card. Install the new `.vpk`
 from VitaShell again.
 
+## Typing
+
+The game types with the Vita's own keyboard.
+
+- **Tap R** to chat. Type, then press the keyboard's Send key. The text
+  goes into the chat line and is sent. Start with `/` for a command,
+  such as `/tell Name hello`.
+- **Hold R** for half a second to type into a text field that is open,
+  such as a macro's line. The text is typed and nothing is sent.
+- The keyboard also opens when the game opens the chat line itself.
+
+The game keeps running behind the keyboard. It reads no button and no
+touch until the keyboard is gone.
+
+R no longer opens the game's own soft keyboard. `FFXI_VITA_KEYBOARD=0`
+in `run.args` turns the Vita's keyboard off and gives R back.
+
 ## What it puts on the card
 
 | On the card | What |

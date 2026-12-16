@@ -34,5 +34,12 @@ void vita_wake_all32(volatile uint32_t *addr);
 void vita_cores_init(void);
 /* Lets the calling thread use the fourth core if vita_cores_init got it. */
 void vita_thread_cores(void);
+/*
+ * The system keyboard (vita_ime.c). Called once a frame on the game's
+ * thread.
+ */
+void vita_keyboard_frame(void);
+/* Whether the keyboard is up. The renderer then lets it draw. Any thread. */
+int vita_keyboard_shown(void);
 /* Waits that ended on a recheck with the value changed and no wake seen. */
 extern volatile uint32_t vita_wait_missed;

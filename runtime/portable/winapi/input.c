@@ -458,15 +458,23 @@ const char *input_pad_name(int index)
 	return p ? SDL_GetGamepadName(p) : NULL;
 }
 
-/* Config > Controller recording a control (host/padmap.c): every pad reads as connected and at rest */
+/*
+ * Every pad reads as connected and at rest: Config > Controller recording a
+ * control (host/padmap.c), the Vita's keyboard on screen.
+ */
 static SDL_AtomicInt g_hold;
 void input_hold_pads(int hold)
 {
 	if (SDL_GetAtomicInt(&g_hold) != (hold != 0))
 		rt_log("[recomp] input: the pads %s\n",
-		       hold ? "held at rest (a control being recorded)" :
-			      "read again");
+		       hold ? "held at rest" : "read again");
 	SDL_SetAtomicInt(&g_hold, hold != 0);
+}
+
+static SDL_AtomicInt g_kept;
+void input_keep_buttons(uint32_t bits)
+{
+	SDL_SetAtomicInt(&g_kept, (int)bits);
 }
 
 /*
@@ -593,6 +601,8 @@ static Sint16 pad_axis(SDL_Gamepad *p, SDL_GamepadAxis a)
 static bool pad_button(SDL_Gamepad *p, SDL_GamepadButton b)
 {
 	if (SDL_GetAtomicInt(&g_hold))
+		return false;
+	if ((uint32_t)SDL_GetAtomicInt(&g_kept) & (1u << b))
 		return false;
 	if (b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER && zoom_on())
 		return g_zstate == Z_PASS || rt_monotonic_ns() < g_ztap_until;

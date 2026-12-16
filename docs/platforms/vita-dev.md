@@ -11,6 +11,7 @@ probe. The game does not build for the Vita yet.
 | `tools/vita_toolchain.py` | finds VitaSDK | `switch_toolchain.py` |
 | `platforms/vita/toolchain/Dockerfile` | VitaSDK with kubridge, vitaShaRK, vitaGL and SDL3 | the Wii's |
 | `platforms/vita/tests/vita_probe.c` | measures the console: memory, the guest window, files, network, CPU | `switch_plat_test.c` |
+| `platforms/vita/vita_ime.c` | the system keyboard for chat and text fields ([vita.md](vita.md#typing)) | the Switch's `chat_keyboard` |
 | `platforms/vita/install-vita.bat` | puts the app and the game on the card ([vita.md](vita.md)) | `setup-switch.bat` |
 | `tools/vita_release.py` | packs the release folder as a zip | |
 | `.github/workflows/vita.yml` | builds the image and the probe's `.vpk` | |

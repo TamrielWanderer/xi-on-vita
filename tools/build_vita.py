@@ -109,6 +109,7 @@ PORT_SOURCES = [
     'platforms/vita/plat_vita.c',
     'platforms/vita/emutls_vita.c',
     'platforms/vita/tls_vita.c',
+    'platforms/vita/vita_ime.c',
 ]
 GXM_SOURCES = [
     'runtime/portable/gfx/gfx_gxm.c',
