@@ -7,6 +7,8 @@
  *               as frames get long (FFXI_PS2_ENGINE=0 turns these off)
  *   dispobj.inc only the nearest actors get an object (FFXI_DISPOBJ=0 off)
  *   data_heap   the game's pool 58 MB, not 90 (FFXI_POOL_DATA_MB)
+ *   collprune   collision tests skip meshes out of reach
+ *               (FFXI_COLL_PRUNE)
  * The Wii's pager and heap rules (ps2limits.inc) are not used. The budget
  * for effects and the gate on file opens need what only the Wii has.
  * vita_ps2_setup() sets it all up from main().
@@ -105,6 +107,8 @@ static void setup_data_heap(void)
 
 #include "dispobj.inc"
 
+#include "collprune.inc"
+
 static void vita_ps2_setup(void)
 {
 	if (xi_ps2_limits()) {
@@ -117,4 +121,5 @@ static void vita_ps2_setup(void)
 	setup_chars_cap();
 	setup_ps2_engine();
 	dispobj_setup();
+	collprune_setup();
 }

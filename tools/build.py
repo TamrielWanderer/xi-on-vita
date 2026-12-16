@@ -77,10 +77,12 @@ PORTABLE_PS2_WRAPS = frozenset({
     'dispobj_origin', 'dispobj_put', 'fx_density', 'fx_draw_cap',
 })
 PORTABLE_PS2_HOOKS = frozenset({
-    'chars_cap', 'data_heap', 'magic_skip', 'ps2_frame',
+    'chars_cap', 'coll_down_hit', 'coll_down_mesh', 'coll_ray_hit',
+    'coll_ray_hit2', 'coll_ray_mesh', 'data_heap', 'magic_skip', 'ps2_frame',
 })
 PORTABLE_PS2_ADDRS = frozenset({
-    'actor_list', 'actor_table', 'chars_drawn', 'dispbuff', 'fx_full',
+    'actor_list', 'actor_table', 'chars_drawn', 'coll_edge_min', 'dispbuff',
+    'fx_full',
     'pose_hidden_ret', 'ref_player', 'ref_target',
     # The last address host/gxworld.c needs (FFXI_GX_WORLD).
     'zone_sun_copy',

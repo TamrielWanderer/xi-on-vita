@@ -218,6 +218,13 @@ so nothing flickers. The Bastok airship is 12 emitters of 20 to 45
 elements: it runs at about 16 fps with the cap and 10 without.
 `FFXI_PS2_FXOWNER=0` in `run.args` draws them all.
 
+`FFXI_COLL_PRUNE` is a test switch for the zone's collision tests, off
+by default. Near shops those tests take a quarter of the frame: each one
+tries every triangle of every mesh in a block of grid cells. With `1`, a
+test skips a mesh whose box its segment misses (`host/collprune.inc`).
+With `2` it skips nothing and counts hits in meshes that `1` would have
+skipped. The `[collprune]` line must show 0 of those.
+
 ## The zone drawn natively
 
 The body of the game's DrawBGModel runs as C (`host/gxworld.c`, the
