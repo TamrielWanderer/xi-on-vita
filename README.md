@@ -68,6 +68,7 @@ game can use the fourth core.
 | Area | Status |
 | --- | --- |
 | Build | The VPK builds on a PC with VitaSDK. You supply your own game files. Nothing from Square Enix is in this repo or in CI. |
+| Install | `install-vita.bat` (release 0.2) copies the app, the settings and the game to the card and writes the recommended settings to `run.args`: GPU skinning, the second drawing thread and a 40 MB data pool. See the [install steps](docs/platforms/vita.md). |
 | Start and sign-in | Works: title screen, sign-in, character select. |
 | In the world | Works: running around, changing zones and fighting. Logging out to the title screen no longer crashes. |
 | Crowds | The PS2 client's limits are in: at most 15 characters drawn, only the nearest actors kept active, off-screen characters not animated. Effects thin out when the game runs under 30 fps, and busy effects such as the Bastok airship are capped. |
@@ -78,7 +79,7 @@ game can use the fourth core.
 | Screen | Locked to the Vita's 960x544. |
 | Chat | Not usable yet. There is no way to type on the console. |
 | Memory | The out-of-memory crashes are fixed. New threads have room to start, the game's data pool is smaller, and memory lost to fragmentation fell from about 51 MB to 10 to 20 MB. Changing zones no longer crashes. |
-| Second core for drawing | `FFXI_D3D_WORKER=1` in `run.args` runs the drawing on a second thread. The black screen and the hang at startup with it on came from a compiler bug, which is fixed. `install-vita.bat` still writes `FFXI_D3D_WORKER=0`. |
+| Second core for drawing | `FFXI_D3D_WORKER=1` in `run.args` runs the drawing on a second thread. The black screen and the hang at startup with it on came from a compiler bug, which is fixed. `install-vita.bat` turns it on. |
 
 > [!NOTE]
 > Testing is held back by storage problems on the test console. The memory
