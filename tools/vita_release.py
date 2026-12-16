@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = '0.1'
+VERSION = '0.2'
 NAME = f'xi-on-vita-{VERSION}'
 
 # Path in the repository, name in the zip.
