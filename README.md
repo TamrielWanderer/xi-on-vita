@@ -60,7 +60,7 @@ platforms share is in [docs/platforms](docs/platforms/README.md).
 ## PS Vita port status
 
 This fork adds a PS Vita port. It is in testing and is not ready to play.
-Status as of 2026-12-12, on a PCH-1006 with firmware 3.65 HENkaku and a
+Status as of 2026-12-15, on a PCH-1006 with firmware 3.65 HENkaku and a
 LandSandBoat server on the local network. The console was formatted and
 moved up from firmware 3.60. The CAPUnlocker plugin is installed, so the
 game can use the fourth core.
@@ -69,15 +69,16 @@ game can use the fourth core.
 | --- | --- |
 | Build | The VPK builds on a PC with VitaSDK. You supply your own game files. Nothing from Square Enix is in this repo or in CI. |
 | Start and sign-in | Works: title screen, sign-in, character select. |
-| In the world | Works: running around, changing zones and fighting. |
-| Crowds | The PS2 client's limits are in: at most 15 characters drawn, only the nearest actors kept active, off-screen characters not animated, and effects thinned when frames get long. |
-| Graphics | The GXM renderer draws the world, characters and menus. Characters are skinned on NEON, or on the GPU with `FFXI_SCENE_CHARS=1` in `run.args`, which works on the console. A few effects are still missing (depth bias, region clip). |
-| Speed | About 14 fps in the open world, up from about 11. With the second drawing thread the median is about 19, with stretches at 26 to 27. The airship slowdown is fixed. The game's logic thread, on one core, is the limit now. The goal is 30. |
+| In the world | Works: running around, changing zones and fighting. Logging out to the title screen no longer crashes. |
+| Crowds | The PS2 client's limits are in: at most 15 characters drawn, only the nearest actors kept active, off-screen characters not animated. Effects thin out when the game runs under 30 fps, and busy effects such as the Bastok airship are capped. |
+| Graphics | The GXM renderer draws the world, characters and menus. The zone's scenery is drawn natively. Characters are skinned on NEON, or on the GPU with `FFXI_SCENE_CHARS=1` in `run.args`. A few effects are still missing (depth bias, region clip). |
+| Speed | 32 to 37 fps in open areas, 24 to 25 in towns, about 16 while the Bastok airship passes. The gains came from faster translated code, NEON math, native scenery and less waiting between threads. The goal is a steady 30. |
 | Sound | Title music plays. Sound in the world is not confirmed yet. |
 | Game data | The game files can be stored compressed with no loss: about 7.8 GB, down from about 15 GB. Loading is slower than with a plain copy. |
 | Screen | Locked to the Vita's 960x544. |
+| Chat | Not usable yet. There is no way to type on the console. |
 | Memory | The out-of-memory crashes are fixed. New threads have room to start, the game's data pool is smaller, and memory lost to fragmentation fell from about 51 MB to 10 to 20 MB. Changing zones no longer crashes. |
-| Second core for drawing | `FFXI_D3D_WORKER=1` in `run.args` runs on the console. The newest build fixes a black screen at startup with it on. That build is not tested yet. |
+| Second core for drawing | `FFXI_D3D_WORKER=1` in `run.args` runs the drawing on a second thread. The black screen and the hang at startup with it on came from a compiler bug, which is fixed. `install-vita.bat` still writes `FFXI_D3D_WORKER=0`. |
 
 > [!NOTE]
 > Testing is held back by storage problems on the test console. The memory
