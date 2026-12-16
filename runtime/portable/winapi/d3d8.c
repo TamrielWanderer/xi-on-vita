@@ -3400,6 +3400,82 @@ static int probe_forced(void)
 }
 
 /*
+ * A character's probe answered from the device's state, without running it.
+ * Returns 1 for visible (render states 7 and 14 set as the probe leaves
+ * them), 2 for a rectangle off the target, 0 when the probe has to run.
+ */
+static int probe_answer(Guest *g)
+{
+	if (g_dev.rec || g_probe_sky || g_cap || g_state_touch ||
+	    g_call_trace || g_up_trace || g_ui_trace || d3d8_probe_draws > 0)
+		return 0;
+	Obj *rt = cur_rt();
+	Obj *st = obj(rd32(g->esp + 20));
+	uint32_t rect_ptr = rd32(g->esp + 4);
+	int32_t max_w =
+		(int32_t)(rt && rt->width ? rt->width : g_dev.cur.vp[2]);
+	int32_t max_h =
+		(int32_t)(rt && rt->height ? rt->height : g_dev.cur.vp[3]);
+
+	if (st && st->container_obj)
+		st = st->container_obj;
+	if (max_w > 0 && max_h > 0 && st && !st->unread && rect_ptr) {
+		float fx0 = u2f(rd32(rect_ptr));
+		float fy0 = u2f(rd32(rect_ptr + 4));
+		float fx1 = u2f(rd32(rect_ptr + 8));
+		float fy1 = u2f(rd32(rect_ptr + 12));
+
+		if (fx0 > -1e9f && fx0 < 1e9f && fy0 > -1e9f && fy0 < 1e9f &&
+		    fx1 > -1e9f && fx1 < 1e9f && fy1 > -1e9f && fy1 < 1e9f) {
+			int32_t x0 = (int32_t)fx0;
+			int32_t y0 = (int32_t)fy0;
+			int32_t x1 = (int32_t)fx1;
+			int32_t y1 = (int32_t)fy1;
+
+			if (x0 > x1) {
+				int32_t tmp = x0;
+
+				x0 = x1;
+				x1 = tmp;
+			}
+			if (y0 > y1) {
+				int32_t tmp = y0;
+
+				y0 = y1;
+				y1 = tmp;
+			}
+			if (x0 < 0)
+				x0 = 0;
+			if (y0 < 0)
+				y0 = 0;
+			if (x1 > max_w)
+				x1 = max_w;
+			if (y1 > max_h)
+				y1 = max_h;
+			if (x1 - x0 <= 0 || y1 - y0 <= 0) {
+				g->eax = 0;
+				g->esp += 40;
+				return 2;
+			}
+			if (g_dev.cur.rs[7] != 1) {
+				st_rs(&g_dev.cur, 7, 1);
+				g_ub_sgen++;
+			}
+			if (g_dev.cur.rs[14] != 1) {
+				st_rs(&g_dev.cur, 14, 1);
+				g_ub_sgen++;
+			}
+			g->eax = 256;
+			g->esp += 40;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static int probe_front(Guest *g);
+
+/*
  * Character occlusion probe (FFXiMain 0x1006c110, __thiscall, ret 0x24).
  * When occlusion is 0, reads always report visible without GPU work. If the
  * scratch texture (arg4) has no unread fading character waiting to composite,
@@ -3415,6 +3491,8 @@ void d3d8_probe_test(Guest *g, GuestFn orig, int character)
 	int skip = character && g_occlusion == 0 && !probe_forced();
 
 	if (defer_on()) {
+		if (skip && probe_front(g))
+			return;
 		/* (the draws it is for are run later, on the worker: the flag goes with them) */
 		memcpy(d3dw_rec(W_GPU_SKIP, sizeof skip), &skip, sizeof skip),
 			d3dw_done();
@@ -3424,72 +3502,8 @@ void d3d8_probe_test(Guest *g, GuestFn orig, int character)
 			d3dw_done();
 		return;
 	}
-	if (skip && !g_dev.rec && !g_probe_sky && !g_cap && !g_state_touch &&
-	    !g_call_trace && !g_up_trace && !g_ui_trace &&
-	    d3d8_probe_draws <= 0) {
-		Obj *rt = cur_rt();
-		Obj *st = obj(rd32(g->esp + 20));
-		uint32_t rect_ptr = rd32(g->esp + 4);
-		int32_t max_w = (int32_t)(rt && rt->width ? rt->width :
-							    g_dev.cur.vp[2]);
-		int32_t max_h = (int32_t)(rt && rt->height ? rt->height :
-							     g_dev.cur.vp[3]);
-
-		if (st && st->container_obj)
-			st = st->container_obj;
-		if (max_w > 0 && max_h > 0 && st && !st->unread && rect_ptr) {
-			float fx0 = u2f(rd32(rect_ptr));
-			float fy0 = u2f(rd32(rect_ptr + 4));
-			float fx1 = u2f(rd32(rect_ptr + 8));
-			float fy1 = u2f(rd32(rect_ptr + 12));
-
-			if (fx0 > -1e9f && fx0 < 1e9f && fy0 > -1e9f &&
-			    fy0 < 1e9f && fx1 > -1e9f && fx1 < 1e9f &&
-			    fy1 > -1e9f && fy1 < 1e9f) {
-				int32_t x0 = (int32_t)fx0;
-				int32_t y0 = (int32_t)fy0;
-				int32_t x1 = (int32_t)fx1;
-				int32_t y1 = (int32_t)fy1;
-
-				if (x0 > x1) {
-					int32_t tmp = x0;
-
-					x0 = x1;
-					x1 = tmp;
-				}
-				if (y0 > y1) {
-					int32_t tmp = y0;
-
-					y0 = y1;
-					y1 = tmp;
-				}
-				if (x0 < 0)
-					x0 = 0;
-				if (y0 < 0)
-					y0 = 0;
-				if (x1 > max_w)
-					x1 = max_w;
-				if (y1 > max_h)
-					y1 = max_h;
-				if (x1 - x0 <= 0 || y1 - y0 <= 0) {
-					g->eax = 0;
-					g->esp += 40;
-					return;
-				}
-				if (g_dev.cur.rs[7] != 1) {
-					st_rs(&g_dev.cur, 7, 1);
-					g_ub_sgen++;
-				}
-				if (g_dev.cur.rs[14] != 1) {
-					st_rs(&g_dev.cur, 14, 1);
-					g_ub_sgen++;
-				}
-				g->eax = 256;
-				g->esp += 40;
-				return;
-			}
-		}
-	}
+	if (skip && probe_answer(g))
+		return;
 	g_gpu_skip = skip;
 	g_gpu_skip_seen = 0;
 	orig(g);
@@ -3547,6 +3561,40 @@ static inline void host_sync_worker(void)
 		memset(g_fxf_ok, 0, sizeof(g_fxf_ok));
 		memset(&g_fm, 0, sizeof(g_fm));
 	}
+}
+
+/*
+ * probe_answer with the worker on. The game's thread waits for the worker,
+ * so the device's state is the state at this call. Without this the probe
+ * runs and makes every draw of the character again, only for the worker to
+ * skip them. FFXI_PROBE_FRONT sets it: on by default on the Vita, where
+ * the game's thread is the limit.
+ */
+static int probe_front(Guest *g)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("FFXI_PROBE_FRONT");
+#if defined(__vita__)
+		on = !(e && e[0] == '0');
+#else
+		on = e && e[0] == '1';
+#endif
+	}
+	if (!on)
+		return 0;
+	FRONT_FLUSH();
+	d3dw_sync_at("the character probe");
+	int r = probe_answer(g);
+
+	if (r == 1) {
+		g_fm.rs[7] = 1;
+		g_fm.rs_ok[7] = 1;
+		g_fm.rs[14] = 1;
+		g_fm.rs_ok[14] = 1;
+	}
+	return r != 0;
 }
 
 static inline void host_sync_fs(void)
