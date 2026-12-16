@@ -184,6 +184,8 @@ static uint32_t
 static struct {
 	unsigned hits, misses, damaged, passed, differ, cw_differ;
 	uint64_t start_ns, ns;
+	/* Where a hit's time goes, and the bytes hashed and read. */
+	uint64_t key_ns, read_ns, sum_ns, copy_ns, src_bytes, pack_bytes;
 } g_burst;
 static uint64_t g_last_ns;
 
@@ -455,6 +457,12 @@ static void burst_end(void)
 		       g_burst.start_ns / 1e9, g_burst.hits, g_burst.misses,
 		       g_burst.damaged, g_burst.passed, check,
 		       g_burst.ns / 1e6);
+		rt_log("[texcache]   keys %.1f ms over %u KB; the pack's %u KB: read %.1f ms, checked %.1f ms, copied %.1f ms\n",
+		       g_burst.key_ns / 1e6,
+		       (unsigned int)(g_burst.src_bytes >> 10),
+		       (unsigned int)(g_burst.pack_bytes >> 10),
+		       g_burst.read_ns / 1e6, g_burst.sum_ns / 1e6,
+		       g_burst.copy_ns / 1e6);
 	}
 	memset(&g_burst, 0, sizeof g_burst);
 	flush();
@@ -594,6 +602,7 @@ static int load_key(const Guest *g, const uint32_t a[10], Load *l)
 	for (uint32_t y = 0; y < src.rows; y++)
 		hash_add(&hs, GUEST_PTR(a[3] + src.first + y * a[5]), src.row);
 	hash_end(&hs, l->key);
+	g_burst.src_bytes += (uint64_t)src.row * src.rows;
 	l->size = (size_t)l->dst.row * l->dst.rows;
 	return 1;
 }
@@ -607,8 +616,15 @@ static const uint8_t *lookup(const Load *l, Entry **out)
 	if (e->r.flags & ENT_PENDING)
 		return g_pend + e->at;
 	g_buf = grow(g_buf, &g_capbuf, l->size, 1);
-	if (at(e->at) && get(g_buf, l->size) &&
-	    hash64(g_buf, l->size) == e->r.sum)
+	uint64_t t0 = rt_monotonic_ns();
+	int ok = at(e->at) && get(g_buf, l->size);
+	uint64_t t1 = rt_monotonic_ns();
+
+	ok = ok && hash64(g_buf, l->size) == e->r.sum;
+	g_burst.read_ns += t1 - t0;
+	g_burst.sum_ns += rt_monotonic_ns() - t1;
+	g_burst.pack_bytes += l->size;
+	if (ok)
 		return g_buf;
 	g_burst.damaged++;
 	return NULL;
@@ -672,10 +688,16 @@ static void d3dx_load_surface(Guest *g)
 		a[i] = rt_arg(g, i);
 	Load l;
 	Entry *e = NULL;
+	uint64_t tk = rt_monotonic_ns();
 	int kept = load_key(g, a, &l);
+	uint64_t t1 = rt_monotonic_ns();
 	const uint8_t *bytes = kept ? lookup(&l, &e) : NULL;
+	uint64_t t2 = rt_monotonic_ns();
+
+	g_burst.key_ns += t1 - tk;
 	if (bytes && g_mode == 1 &&
 	    surface_io(a[0], &l.dst, (uint8_t *)bytes, 1)) {
+		g_burst.copy_ns += rt_monotonic_ns() - t2;
 		if (e->r.flags & REC_CW)
 			wr32(FFXI_D3DX_FPU_CW + RD, e->r.cw);
 		rt_return(g, 0, 0x28);
